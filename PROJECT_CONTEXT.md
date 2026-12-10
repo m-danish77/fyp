@@ -1,8 +1,8 @@
-# PROJECT CONTEXT: Pakistani Stock Trading Simulator (Zerodha-Inspired)
+# PROJECT CONTEXT: Pakistani Stock Trading Simulator
 
 ## 1. Project Overview
 
-We are building a **Web-Based Stock Trading and Portfolio Management Simulator for the Pakistani Market**, inspired by Indian brokerage platform Zerodha and Pakistani stock trading applications.
+We are building a **Web-Based Stock Trading and Portfolio Management Simulator for the Pakistani Market**, modeled after the Pakistan Stock Exchange (PSX) and modern online trading platforms.
 
 The platform will simulate the experience of using an online stock brokerage application connected conceptually to the Pakistan Stock Exchange (PSX).
 
@@ -239,4 +239,4 @@ Act as a senior full-stack software engineer working on this project.
 - Do not introduce unnecessary technologies or complicated microservices.
 - Never use real money or pretend simulated prices are actual live PSX prices.
 
-**Our ultimate goal:** Build a professional, functional, full-stack Pakistani stock trading simulation platform inspired by Zerodha, demonstrating frontend development, backend engineering, database management, trading logic, system design and real-time communication.
+**Our ultimate goal:** Build a professional, functional, full-stack Pakistani stock trading simulation platform, demonstrating frontend development, backend engineering, database management, trading logic, system design and real-time communication.

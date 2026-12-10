@@ -17,9 +17,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "KitePK — Pakistani Stock Trading Simulator",
+  title: "PSX Simulator - Pakistani Stock Trading Simulator",
   description:
-    "Academic Zerodha-inspired Pakistani stock trading and portfolio management simulator using virtual money.",
+    "Academic Pakistani stock trading and portfolio management simulator using virtual money.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

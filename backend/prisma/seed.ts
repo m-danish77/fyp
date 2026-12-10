@@ -9,7 +9,7 @@ import {
 
 const prisma = new PrismaClient();
 
-const DEFAULT_ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL ?? "admin@kitepk.sim";
+const DEFAULT_ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL ?? "admin@psxsim.test";
 const DEFAULT_ADMIN_PASSWORD =
   process.env.SEED_ADMIN_PASSWORD ?? "Admin@123456";
 

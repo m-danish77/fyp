@@ -1,6 +1,6 @@
-# KitePK — Pakistani Stock Trading Simulator (Zerodha-Inspired FYP)
+# PSX Simulator - Pakistani Stock Trading Simulator
 
-An academic full-stack stock trading and portfolio management simulator modeled after the Pakistan Stock Exchange (PSX) and inspired by Zerodha Kite.
+An academic full-stack stock trading and portfolio management simulator modeled after the Pakistan Stock Exchange (PSX).
 
 > **Academic Simulation Disclaimer:** This platform is an academic Final Year Project (FYP). It is **not** a real-money brokerage, **not** connected to PSX/NCCPL/CDC production systems, and does **not** redistribute live PSX market feeds. All accounts start with **Rs. 1,000,000.00** in virtual PKR, and all stock quotes/ticks are simulated.
 
@@ -57,7 +57,7 @@ npm run dev            # http://localhost:3000
 ```
 
 ### Seeded Academic Demo Admin Account
-- **Email:** `admin@kitepk.sim`
+- **Email:** `admin@psxsim.test`
 - **Password:** `Admin@123456`
 - **Role:** `ADMIN` (can access `/admin` as well as trade with a Rs. 1,000,000 virtual wallet)
 

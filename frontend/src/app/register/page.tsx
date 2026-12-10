@@ -43,8 +43,8 @@ export default function RegisterPage() {
     <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-10">
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
         <div className="mb-5 text-center">
-          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-blue-600 text-base font-bold text-white">
-            KP
+          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">
+            PSX
           </div>
           <h1 className="text-xl font-bold text-slate-900">
             Create Simulator Account

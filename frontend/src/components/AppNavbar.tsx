@@ -73,15 +73,15 @@ export function AppNavbar() {
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
           <div className="flex items-center gap-6">
             <Link href="/" className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-600 text-sm font-bold text-white">
-                KP
+              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-600 text-[11px] font-bold text-white">
+                PSX
               </div>
               <div>
                 <div className="text-sm font-bold leading-tight text-slate-900">
-                  KitePK
+                  PSX Simulator
                 </div>
                 <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                  PSX Simulator
+                  Virtual Trading
                 </div>
               </div>
             </Link>

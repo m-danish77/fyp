@@ -246,7 +246,7 @@ describe("PSX Simulator Backend Integration Suite", () => {
       {
         method: "POST",
         body: JSON.stringify({
-          email: process.env.SEED_ADMIN_EMAIL ?? "admin@kitepk.sim",
+          email: process.env.SEED_ADMIN_EMAIL ?? "admin@psxsim.test",
           password: process.env.SEED_ADMIN_PASSWORD ?? "Admin@123456",
         }),
       }
