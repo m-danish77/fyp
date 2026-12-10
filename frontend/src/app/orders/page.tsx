@@ -1,0 +1,734 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { useAuth } from "@/context/AuthContext";
+import { useRealtime } from "@/context/RealtimeContext";
+import { formatPKR } from "@/data/mockDashboard";
+import { apiFetch } from "@/lib/api";
+import { OrderSide } from "@/types/market";
+import {
+  BuyingPowerSummary,
+  OrderMutationResponse,
+  OrderRecord,
+  OrdersListResponse,
+  OrderStatus,
+  TradeRecord,
+  TradesListResponse,
+  TradesSummary,
+} from "@/types/order";
+
+const STATUS_FILTERS: Array<{ label: string; value: OrderStatus | "ALL" }> = [
+  { label: "All", value: "ALL" },
+  { label: "Open", value: "OPEN" },
+  { label: "Pending", value: "PENDING" },
+  { label: "Filled", value: "FILLED" },
+  { label: "Cancelled", value: "CANCELLED" },
+  { label: "Rejected", value: "REJECTED" },
+];
+
+const STATUS_BADGE_CLASSES: Record<OrderStatus, string> = {
+  OPEN: "bg-blue-50 text-blue-700 border-blue-200",
+  PENDING: "bg-amber-50 text-amber-800 border-amber-200",
+  PARTIAL: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  FILLED: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  CANCELLED: "bg-slate-100 text-slate-600 border-slate-200",
+  REJECTED: "bg-rose-50 text-rose-700 border-rose-200",
+};
+
+type ActiveTab = "orders" | "trades";
+
+export default function OrdersPage() {
+  const { user, token, isLoading: authLoading, refreshProfile } = useAuth();
+  const { lastOrderEvent, lastPortfolioEvent } = useRealtime();
+  const [activeTab, setActiveTab] = useState<ActiveTab>("orders");
+
+  // Orders tab state
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [buyingPower, setBuyingPower] = useState<BuyingPowerSummary | null>(
+    null
+  );
+  const [statusFilter, setStatusFilter] = useState<OrderStatus | "ALL">("ALL");
+  const [sideFilter, setSideFilter] = useState<OrderSide | "ALL">("ALL");
+  const [orderPage, setOrderPage] = useState<number>(1);
+  const [orderTotalPages, setOrderTotalPages] = useState<number>(1);
+  const [totalOrders, setTotalOrders] = useState<number>(0);
+
+  // Trades tab state
+  const [trades, setTrades] = useState<TradeRecord[]>([]);
+  const [tradesSummary, setTradesSummary] = useState<TradesSummary | null>(
+    null
+  );
+  const [tradeSideFilter, setTradeSideFilter] = useState<OrderSide | "ALL">(
+    "ALL"
+  );
+  const [tradePage, setTradePage] = useState<number>(1);
+  const [tradeTotalPages, setTradeTotalPages] = useState<number>(1);
+  const [totalTradesCount, setTotalTradesCount] = useState<number>(0);
+
+  const [loading, setLoading] = useState<boolean>(false);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadOrders = useCallback(async () => {
+    if (!token) return;
+
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({
+        page: String(orderPage),
+        limit: "15",
+      });
+      if (statusFilter !== "ALL") params.set("status", statusFilter);
+      if (sideFilter !== "ALL") params.set("side", sideFilter);
+
+      const res = await apiFetch<OrdersListResponse>(
+        `/api/orders?${params.toString()}`,
+        { token }
+      );
+      setOrders(res.orders);
+      setBuyingPower(res.buyingPower);
+      setOrderTotalPages(res.pagination.totalPages);
+      setTotalOrders(res.pagination.total);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load orders.");
+    } finally {
+      setLoading(false);
+    }
+  }, [orderPage, sideFilter, statusFilter, token]);
+
+  const loadTrades = useCallback(async () => {
+    if (!token) return;
+
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({
+        page: String(tradePage),
+        limit: "15",
+      });
+      if (tradeSideFilter !== "ALL") params.set("side", tradeSideFilter);
+
+      const res = await apiFetch<TradesListResponse>(
+        `/api/trades?${params.toString()}`,
+        { token }
+      );
+      setTrades(res.trades);
+      setTradesSummary(res.summary);
+      setTradeTotalPages(res.pagination.totalPages);
+      setTotalTradesCount(res.pagination.total);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load trades.");
+    } finally {
+      setLoading(false);
+    }
+  }, [token, tradePage, tradeSideFilter]);
+
+  useEffect(() => {
+    if (!lastOrderEvent || !user || !token) return;
+
+    Promise.resolve().then(() => {
+      const updatedOrder = lastOrderEvent.order;
+      setOrders((prev) => {
+        const exists = prev.some((o) => o.id === updatedOrder.id);
+        if (exists) {
+          return prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o));
+        }
+        return [updatedOrder, ...prev];
+      });
+
+      if (lastOrderEvent.buyingPower) {
+        setBuyingPower(lastOrderEvent.buyingPower);
+      }
+
+      if (lastOrderEvent.trade) {
+        const t = lastOrderEvent.trade;
+        setTrades((prev) => {
+          if (prev.some((existing) => existing.id === t.id)) return prev;
+          return [t, ...prev];
+        });
+        setNotice(
+          `Real-Time Execution: ${t.side} ${t.quantity} ${t.symbol} filled @ ${formatPKR(
+            t.price
+          )}`
+        );
+      }
+    });
+  }, [lastOrderEvent, token, user]);
+
+  useEffect(() => {
+    if (!lastPortfolioEvent || !user || !token) return;
+    Promise.resolve().then(() => {
+      setBuyingPower({
+        cashBalance: lastPortfolioEvent.summary.cashBalance,
+        reservedCash: lastPortfolioEvent.summary.reservedCash,
+        availableBuyingPower: lastPortfolioEvent.summary.availableBuyingPower,
+      });
+    });
+  }, [lastPortfolioEvent, token, user]);
+
+  useEffect(() => {
+    if (!user || !token) return;
+    let active = true;
+
+    Promise.resolve().then(async () => {
+      if (!active) return;
+      if (activeTab === "orders") {
+        await loadOrders();
+      } else {
+        await loadTrades();
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [activeTab, loadOrders, loadTrades, token, user]);
+
+  const handleCancelOrder = async (orderId: string) => {
+    if (!token) return;
+    setCancellingId(orderId);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const res = await apiFetch<OrderMutationResponse>(
+        `/api/orders/${encodeURIComponent(orderId)}`,
+        {
+          method: "DELETE",
+          token,
+        }
+      );
+      setBuyingPower(res.buyingPower);
+      setNotice(
+        `Cancelled ${res.order.side} ${res.order.quantity} ${res.order.symbol} order.`
+      );
+      await Promise.all([loadOrders(), refreshProfile()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to cancel order.");
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
+  if (!authLoading && !user) {
+    return (
+      <div className="mx-auto w-full max-w-4xl px-4 py-10">
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-8 text-center">
+          <h1 className="text-xl font-bold text-slate-900">
+            Orders &amp; Trades
+          </h1>
+          <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">
+            Sign in or create an account to submit simulated BUY/SELL orders,
+            manage open limit orders, and inspect executed trades.
+          </p>
+          <div className="mt-5 flex justify-center gap-3">
+            <Link
+              href="/login"
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              Sign In
+            </Link>
+            <Link
+              href="/register"
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Create Account
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">
+            Orders &amp; Executed Trades
+          </h1>
+          <p className="text-sm text-slate-500">
+            Monitor simulated order status, manage open limit orders, and review
+            filled trade executions.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/stocks"
+            className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Browse Stocks
+          </Link>
+          <Link
+            href="/"
+            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            Place Order
+          </Link>
+        </div>
+      </div>
+
+      {/* Tab switcher */}
+      <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("orders");
+            setError(null);
+            setNotice(null);
+          }}
+          className={`rounded-md px-4 py-1.5 text-sm font-semibold transition-colors ${
+            activeTab === "orders"
+              ? "bg-white text-slate-900 shadow-xs"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          Orders
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("trades");
+            setError(null);
+            setNotice(null);
+          }}
+          className={`rounded-md px-4 py-1.5 text-sm font-semibold transition-colors ${
+            activeTab === "trades"
+              ? "bg-white text-slate-900 shadow-xs"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          Executed Trades
+        </button>
+      </div>
+
+      {activeTab === "orders" ? (
+        <>
+          <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-slate-500">
+                Virtual Cash Balance
+              </div>
+              <div className="mt-1 font-mono text-xl font-bold text-slate-900">
+                {formatPKR(buyingPower?.cashBalance ?? 0)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-slate-500">
+                Reserved in Open BUY Orders
+              </div>
+              <div className="mt-1 font-mono text-xl font-bold text-amber-700">
+                {formatPKR(buyingPower?.reservedCash ?? 0)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-slate-500">
+                Available Buying Power
+              </div>
+              <div className="mt-1 font-mono text-xl font-bold text-emerald-700">
+                {formatPKR(buyingPower?.availableBuyingPower ?? 0)}
+              </div>
+            </div>
+          </section>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {STATUS_FILTERS.map((f) => (
+                <button
+                  key={f.value}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(f.value);
+                    setOrderPage(1);
+                  }}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                    statusFilter === f.value
+                      ? "bg-blue-600 text-white"
+                      : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <select
+                value={sideFilter}
+                onChange={(e) => {
+                  setSideFilter(e.target.value as OrderSide | "ALL");
+                  setOrderPage(1);
+                }}
+                aria-label="Filter orders by side"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="ALL">All Sides</option>
+                <option value="BUY">BUY Only</option>
+                <option value="SELL">SELL Only</option>
+              </select>
+              <button
+                type="button"
+                onClick={loadOrders}
+                disabled={loading}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {loading ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+              {error}
+            </div>
+          )}
+
+          {notice && (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800">
+              {notice}
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Time</th>
+                  <th className="px-4 py-3">Symbol</th>
+                  <th className="px-4 py-3">Side</th>
+                  <th className="px-4 py-3">Type</th>
+                  <th className="px-4 py-3 text-right">Qty (Filled)</th>
+                  <th className="px-4 py-3 text-right">Price</th>
+                  <th className="px-4 py-3 text-right">Value</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading && orders.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={9}
+                      className="px-4 py-10 text-center text-sm text-slate-500"
+                    >
+                      Loading orders...
+                    </td>
+                  </tr>
+                ) : orders.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={9}
+                      className="px-4 py-10 text-center text-sm text-slate-500"
+                    >
+                      No orders found matching the selected filters.
+                    </td>
+                  </tr>
+                ) : (
+                  orders.map((order) => {
+                    const canCancel =
+                      order.status === "OPEN" || order.status === "PENDING";
+                    const displayPrice =
+                      order.averageFillPrice ??
+                      order.limitPrice ??
+                      order.currentMarketPrice;
+                    const displayValue =
+                      order.averageFillPrice !== null && order.filledQuantity > 0
+                        ? order.averageFillPrice * order.filledQuantity
+                        : order.estimatedValue;
+
+                    return (
+                      <tr key={order.id} className="hover:bg-slate-50/70">
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">
+                          {new Date(order.createdAt).toLocaleString("en-PK", {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-slate-900">
+                          <Link
+                            href={`/stocks/${order.symbol}`}
+                            className="text-blue-600 hover:underline"
+                          >
+                            {order.symbol}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`rounded px-2 py-0.5 text-xs font-semibold ${
+                              order.side === "BUY"
+                                ? "bg-blue-50 text-blue-700"
+                                : "bg-rose-50 text-rose-700"
+                            }`}
+                          >
+                            {order.side}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-xs font-medium text-slate-600">
+                          {order.orderType}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-slate-800">
+                          {order.quantity.toLocaleString("en-PK")}{" "}
+                          <span className="text-xs text-slate-400">
+                            ({order.filledQuantity})
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-slate-700">
+                          {formatPKR(displayPrice)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                          {formatPKR(displayValue)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                              STATUS_BADGE_CLASSES[order.status]
+                            }`}
+                          >
+                            {order.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {canCancel ? (
+                            <button
+                              type="button"
+                              disabled={cancellingId === order.id}
+                              onClick={() => handleCancelOrder(order.id)}
+                              className="rounded-md border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              {cancellingId === order.id
+                                ? "Cancelling..."
+                                : "Cancel"}
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {orderTotalPages > 1 && (
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>
+                Showing page {orderPage} of {orderTotalPages} ({totalOrders}{" "}
+                total orders)
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={orderPage <= 1}
+                  onClick={() => setOrderPage((p) => Math.max(1, p - 1))}
+                  className="rounded-md border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={orderPage >= orderTotalPages}
+                  onClick={() =>
+                    setOrderPage((p) => Math.min(orderTotalPages, p + 1))
+                  }
+                  className="rounded-md border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-slate-500">
+                Total Executed Trades
+              </div>
+              <div className="mt-1 font-mono text-xl font-bold text-slate-900">
+                {tradesSummary?.totalTrades ?? 0}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-slate-500">
+                Total Buy Volume
+              </div>
+              <div className="mt-1 font-mono text-xl font-bold text-blue-700">
+                {formatPKR(tradesSummary?.totalBuyValue ?? 0)}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-400">
+                {(tradesSummary?.totalBuyShares ?? 0).toLocaleString("en-PK")}{" "}
+                shares bought
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-medium text-slate-500">
+                Total Sell Volume
+              </div>
+              <div className="mt-1 font-mono text-xl font-bold text-emerald-700">
+                {formatPKR(tradesSummary?.totalSellValue ?? 0)}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-400">
+                {(tradesSummary?.totalSellShares ?? 0).toLocaleString("en-PK")}{" "}
+                shares sold
+              </div>
+            </div>
+          </section>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-slate-500">
+              Showing settled simulated trades executed by the trading engine.
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={tradeSideFilter}
+                onChange={(e) => {
+                  setTradeSideFilter(e.target.value as OrderSide | "ALL");
+                  setTradePage(1);
+                }}
+                aria-label="Filter trades by side"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="ALL">All Sides</option>
+                <option value="BUY">BUY Trades</option>
+                <option value="SELL">SELL Trades</option>
+              </select>
+              <button
+                type="button"
+                onClick={loadTrades}
+                disabled={loading}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {loading ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+              {error}
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Executed At</th>
+                  <th className="px-4 py-3">Symbol</th>
+                  <th className="px-4 py-3">Side</th>
+                  <th className="px-4 py-3">Order Type</th>
+                  <th className="px-4 py-3 text-right">Quantity</th>
+                  <th className="px-4 py-3 text-right">Fill Price</th>
+                  <th className="px-4 py-3 text-right">Total Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading && trades.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="px-4 py-10 text-center text-sm text-slate-500"
+                    >
+                      Loading executed trades...
+                    </td>
+                  </tr>
+                ) : trades.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="px-4 py-10 text-center text-sm text-slate-500"
+                    >
+                      No executed trades yet. Place a MARKET order to see instant
+                      execution.
+                    </td>
+                  </tr>
+                ) : (
+                  trades.map((trade) => (
+                    <tr key={trade.id} className="hover:bg-slate-50/70">
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">
+                        {new Date(trade.executedAt).toLocaleString("en-PK", {
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-slate-900">
+                        <Link
+                          href={`/stocks/${trade.symbol}`}
+                          className="text-blue-600 hover:underline"
+                        >
+                          {trade.symbol}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`rounded px-2 py-0.5 text-xs font-semibold ${
+                            trade.side === "BUY"
+                              ? "bg-blue-50 text-blue-700"
+                              : "bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          {trade.side}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium text-slate-600">
+                        {trade.orderType}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-slate-800">
+                        {trade.quantity.toLocaleString("en-PK")}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-slate-700">
+                        {formatPKR(trade.price)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                        {formatPKR(trade.totalAmount)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {tradeTotalPages > 1 && (
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>
+                Showing page {tradePage} of {tradeTotalPages} ({totalTradesCount}{" "}
+                total trades)
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={tradePage <= 1}
+                  onClick={() => setTradePage((p) => Math.max(1, p - 1))}
+                  className="rounded-md border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={tradePage >= tradeTotalPages}
+                  onClick={() =>
+                    setTradePage((p) => Math.min(tradeTotalPages, p + 1))
+                  }
+                  className="rounded-md border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
