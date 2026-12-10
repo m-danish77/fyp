@@ -33,13 +33,26 @@ async function bootstrap() {
 
 void bootstrap();
 
+let isShuttingDown = false;
+
 async function shutdown(signal: string) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+
   console.log(`[PSX Simulator API] Received ${signal}, shutting down...`);
+  const forceExitTimer = setTimeout(() => {
+    console.warn("[PSX Simulator API] Forced exit after shutdown timeout.");
+    process.exit(1);
+  }, 5000);
+  forceExitTimer.unref();
+
   stopMarketSimulator();
   await realtimeBus.disableRedisPubSub();
   await wsServer.close();
   await closeRedis();
+  server.closeAllConnections?.();
   server.close(async () => {
+    clearTimeout(forceExitTimer);
     await prisma.$disconnect();
     process.exit(0);
   });

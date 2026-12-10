@@ -261,8 +261,46 @@ export function attachWebSocketServer(httpServer: HttpServer) {
         }
         userUnsubscribers.clear();
         userSockets.clear();
+
+        const activeSockets = Array.from(clients.keys());
         clients.clear();
-        wss.close(() => resolve());
+
+        for (const socket of activeSockets) {
+          if (
+            socket.readyState === WebSocket.OPEN ||
+            socket.readyState === WebSocket.CONNECTING
+          ) {
+            try {
+              socket.close(1001, "Server shutting down");
+            } catch {
+              socket.terminate();
+            }
+          }
+        }
+
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(forceTimer);
+          resolve();
+        };
+
+        const forceTimer = setTimeout(() => {
+          for (const socket of activeSockets) {
+            if (socket.readyState !== WebSocket.CLOSED) {
+              try {
+                socket.terminate();
+              } catch {
+                // Ignore during forced shutdown
+              }
+            }
+          }
+          finish();
+        }, 1000);
+        forceTimer.unref();
+
+        wss.close(() => finish());
       }),
   };
 }

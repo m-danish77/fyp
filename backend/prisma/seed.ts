@@ -261,18 +261,23 @@ async function main() {
     });
   }
 
+  // Only seed market prices and history for stocks that do not exist yet.
+  // Re-running the seed (e.g. on every container start) must never overwrite
+  // live simulated prices, volumes, or the current trading day's candles.
+  const existingSymbols = new Set(
+    (
+      await prisma.stock.findMany({
+        select: { symbol: true },
+      })
+    ).map((row) => row.symbol)
+  );
+
   for (const item of SEED_STOCKS) {
     const stock = await prisma.stock.upsert({
       where: { symbol: item.symbol },
       update: {
         name: item.name,
         sector: item.sector,
-        currentPrice: item.currentPrice,
-        previousClose: item.previousClose,
-        openPrice: item.openPrice,
-        highPrice: item.highPrice,
-        lowPrice: item.lowPrice,
-        volume: item.volume,
         isSimulated: true,
       },
       create: {
@@ -290,11 +295,13 @@ async function main() {
       },
     });
 
-    const candles = buildDailyCandles(stock.id, item);
-    await prisma.priceHistory.createMany({
-      data: candles,
-      skipDuplicates: true,
-    });
+    if (!existingSymbols.has(item.symbol)) {
+      const candles = buildDailyCandles(stock.id, item);
+      await prisma.priceHistory.createMany({
+        data: candles,
+        skipDuplicates: true,
+      });
+    }
   }
 
   const totalStocks = await prisma.stock.count();

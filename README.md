@@ -90,13 +90,18 @@ npm run build
 npm run test:all
 ```
 
-Run frontend lint and production build:
+Run frontend lint, tests, and production build:
 
 ```bash
 cd frontend
 npm run lint
+npm test
 npm run build
 ```
+
+### Environment Variables
+- **Backend (`backend/.env`):** `PORT`, `NODE_ENV`, `FRONTEND_URL`, `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `MARKET_TICK_INTERVAL_MS`, `DISABLE_MARKET_SIMULATOR`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` (see [`backend/.env.example`](./backend/.env.example)).
+- **Frontend (`frontend/.env.local`):** `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` (see [`frontend/.env.example`](./frontend/.env.example)).
 
 ---
 

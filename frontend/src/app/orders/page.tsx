@@ -154,6 +154,14 @@ export default function OrdersPage() {
             t.price
           )}`
         );
+      } else if (updatedOrder.status === "REJECTED") {
+        setError(
+          `Real-Time Order Rejected: ${updatedOrder.side} ${updatedOrder.quantity} ${updatedOrder.symbol}${
+            updatedOrder.rejectionReason
+              ? ` — ${updatedOrder.rejectionReason}`
+              : ""
+          }`
+        );
       }
     });
   }, [lastOrderEvent, token, user]);

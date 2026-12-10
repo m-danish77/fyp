@@ -13,6 +13,7 @@ import {
   executeOrderInTransaction,
   isOrderImmediatelyExecutable,
 } from "./tradingEngine";
+import { computeReservedBuyCash } from "./walletService";
 
 const MAX_ORDER_QUANTITY = 1_000_000;
 const MAX_LIMIT_PRICE_PKR = 1_000_000;
@@ -131,28 +132,7 @@ export async function computeBuyingPower(
     cashBalance = new Prisma.Decimal(account.balance);
   }
 
-  const activeBuyOrders = await client.order.findMany({
-    where: {
-      userId,
-      side: OrderSide.BUY,
-      status: { in: ACTIVE_ORDER_STATUSES },
-    },
-    include: {
-      stock: {
-        select: { currentPrice: true },
-      },
-    },
-  });
-
-  let reservedCash = new Prisma.Decimal(0);
-  for (const order of activeBuyOrders) {
-    const remainingQty = Math.max(order.quantity - order.filledQuantity, 0);
-    if (remainingQty === 0) continue;
-    const price = order.limitPrice
-      ? new Prisma.Decimal(order.limitPrice)
-      : new Prisma.Decimal(order.stock.currentPrice);
-    reservedCash = reservedCash.plus(price.mul(remainingQty));
-  }
+  const reservedCash = await computeReservedBuyCash(client, userId);
 
   const availableBuyingPower = Prisma.Decimal.max(
     new Prisma.Decimal(0),

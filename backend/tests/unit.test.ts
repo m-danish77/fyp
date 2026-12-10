@@ -4,6 +4,7 @@ import { OrderSide, OrderType, Prisma, Stock, UserRole } from "@prisma/client";
 import { formatStockQuote } from "../src/services/marketData";
 import { buildSimulatedIndices } from "../src/services/marketSimulator";
 import { isOrderImmediatelyExecutable } from "../src/services/tradingEngine";
+import { createRateLimiter } from "../src/middleware/rateLimit";
 import { AppError } from "../src/utils/errors";
 import { signAccessToken, verifyAccessToken } from "../src/utils/jwt";
 
@@ -132,5 +133,45 @@ describe("Auth JWT & Error Utilities", () => {
     assert.equal(err.statusCode, 400);
     assert.equal(err.message, "Insufficient buying power");
     assert.ok(err instanceof Error);
+  });
+
+  it("rate limits excessive requests with 429 and Retry-After header", () => {
+    const limiter = createRateLimiter({
+      windowMs: 60_000,
+      maxRequests: 2,
+      keyPrefix: "test-auth",
+    });
+
+    const headers: Record<string, string> = {};
+    let statusCode = 200;
+    let nextCalls = 0;
+
+    const req = { ip: "127.0.0.1", socket: { remoteAddress: "127.0.0.1" } } as never;
+    const res = {
+      setHeader(k: string, v: string) {
+        headers[k] = v;
+      },
+      status(code: number) {
+        statusCode = code;
+        return res;
+      },
+      json() {
+        return res;
+      },
+    } as never;
+
+    limiter(req, res, () => {
+      nextCalls += 1;
+    });
+    limiter(req, res, () => {
+      nextCalls += 1;
+    });
+    limiter(req, res, () => {
+      nextCalls += 1;
+    });
+
+    assert.equal(nextCalls, 2);
+    assert.equal(statusCode, 429);
+    assert.ok(Number(headers["Retry-After"]) >= 1);
   });
 });

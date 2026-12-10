@@ -327,14 +327,24 @@ export async function matchOpenLimitOrdersForStock(stockId: string) {
   });
 
   if (!stock || !stock.isActive) {
-    return { matchedCount: 0, rejectedCount: 0, trades: [] as ReturnType<typeof formatTradeDto>[] };
+    return {
+      matchedCount: 0,
+      rejectedCount: 0,
+      trades: [] as ReturnType<typeof formatTradeDto>[],
+      rejectedOrderIds: [] as string[],
+    };
   }
 
   const marketSetting = await prisma.marketSetting.findUnique({
     where: { id: 1 },
   });
   if (marketSetting && !marketSetting.isMarketOpen) {
-    return { matchedCount: 0, rejectedCount: 0, trades: [] as ReturnType<typeof formatTradeDto>[] };
+    return {
+      matchedCount: 0,
+      rejectedCount: 0,
+      trades: [] as ReturnType<typeof formatTradeDto>[],
+      rejectedOrderIds: [] as string[],
+    };
   }
 
   const openOrders = await prisma.order.findMany({
@@ -347,6 +357,7 @@ export async function matchOpenLimitOrdersForStock(stockId: string) {
   });
 
   const trades: ReturnType<typeof formatTradeDto>[] = [];
+  const rejectedOrderIds: string[] = [];
   let matchedCount = 0;
   let rejectedCount = 0;
 
@@ -404,7 +415,7 @@ export async function matchOpenLimitOrdersForStock(stockId: string) {
       }
     } catch (err) {
       if (err instanceof AppError && err.statusCode === 400) {
-        await prisma.order.updateMany({
+        const updated = await prisma.order.updateMany({
           where: {
             id: candidate.id,
             status: { in: [OrderStatus.OPEN, OrderStatus.PARTIAL] },
@@ -414,14 +425,17 @@ export async function matchOpenLimitOrdersForStock(stockId: string) {
             rejectionReason: err.message,
           },
         });
-        rejectedCount += 1;
+        if (updated.count > 0) {
+          rejectedOrderIds.push(candidate.id);
+          rejectedCount += 1;
+        }
       } else {
         throw err;
       }
     }
   }
 
-  return { matchedCount, rejectedCount, trades };
+  return { matchedCount, rejectedCount, trades, rejectedOrderIds };
 }
 
 /**

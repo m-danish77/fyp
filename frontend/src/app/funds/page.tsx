@@ -237,7 +237,15 @@ export default function FundsPage() {
           <div className="mt-1 font-mono text-xl font-bold text-emerald-700">
             {formatPKR(balance)}
           </div>
-          <div className="mt-1 text-xs text-slate-400">Currency: PKR (Virtual)</div>
+          <div className="mt-1 text-xs text-slate-400">
+            {(summary?.summary.reservedCash ?? 0) > 0
+              ? `Withdrawable: ${formatPKR(
+                  summary?.summary.withdrawableBalance ?? balance
+                )} (Reserved: ${formatPKR(
+                  summary?.summary.reservedCash ?? 0
+                )})`
+              : "Currency: PKR (Virtual)"}
+          </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">

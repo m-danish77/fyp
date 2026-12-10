@@ -1,4 +1,4 @@
-import { ChartTimeframe, IndexPreview, StockPreview } from "@/types/market";
+import type { ChartTimeframe, IndexPreview, StockPreview } from "@/types/market";
 
 export const INITIAL_VIRTUAL_CASH_PKR = 1_000_000;
 

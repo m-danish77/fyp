@@ -19,6 +19,8 @@ export interface WalletSummaryTotals {
   totalBuyDebits: number;
   totalSellCredits: number;
   transactionCount: number;
+  reservedCash?: number;
+  withdrawableBalance?: number;
 }
 
 export interface WalletSummaryResponse {

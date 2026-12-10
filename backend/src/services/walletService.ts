@@ -1,8 +1,48 @@
-import { Prisma, TransactionType } from "@prisma/client";
+import { OrderSide, OrderStatus, Prisma, TransactionType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { AppError } from "../utils/errors";
 
 const MAX_VIRTUAL_TRANSFER_PKR = 10_000_000;
+
+const ACTIVE_BUY_ORDER_STATUSES: OrderStatus[] = [
+  OrderStatus.PENDING,
+  OrderStatus.OPEN,
+  OrderStatus.PARTIAL,
+];
+
+/**
+ * Computes total virtual PKR cash currently reserved by active (PENDING/OPEN/PARTIAL)
+ * BUY orders for a given user inside an active transaction or Prisma client.
+ */
+export async function computeReservedBuyCash(
+  client: Prisma.TransactionClient | typeof prisma,
+  userId: string
+): Promise<Prisma.Decimal> {
+  const activeBuyOrders = await client.order.findMany({
+    where: {
+      userId,
+      side: OrderSide.BUY,
+      status: { in: ACTIVE_BUY_ORDER_STATUSES },
+    },
+    include: {
+      stock: {
+        select: { currentPrice: true },
+      },
+    },
+  });
+
+  let reservedCash = new Prisma.Decimal(0);
+  for (const order of activeBuyOrders) {
+    const remainingQty = Math.max(order.quantity - order.filledQuantity, 0);
+    if (remainingQty === 0) continue;
+    const price = order.limitPrice
+      ? new Prisma.Decimal(order.limitPrice)
+      : new Prisma.Decimal(order.stock.currentPrice);
+    reservedCash = reservedCash.plus(price.mul(remainingQty));
+  }
+
+  return reservedCash;
+}
 
 interface LockedAccountRow {
   id: string;
@@ -100,14 +140,40 @@ export async function applyAccountMutation(
     input.type === TransactionType.WITHDRAWAL ||
     input.type === TransactionType.BUY_DEBIT;
 
-  if (isDebit && balanceBefore.lessThan(amountDecimal)) {
-    throw new AppError(
-      `Insufficient virtual balance. Available: Rs. ${Number(balanceBefore).toLocaleString("en-PK", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}.`,
-      400
-    );
+  if (isDebit) {
+    if (input.type === TransactionType.WITHDRAWAL) {
+      const reservedCash = await computeReservedBuyCash(tx, input.userId);
+      const withdrawable = Prisma.Decimal.max(
+        new Prisma.Decimal(0),
+        balanceBefore.minus(reservedCash)
+      );
+
+      if (withdrawable.lessThan(amountDecimal)) {
+        const formatNum = (val: Prisma.Decimal) =>
+          Number(val).toLocaleString("en-PK", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          });
+        throw new AppError(
+          reservedCash.greaterThan(0)
+            ? `Insufficient withdrawable virtual balance. Available: Rs. ${formatNum(
+                withdrawable
+              )} (Rs. ${formatNum(reservedCash)} reserved in open BUY orders).`
+            : `Insufficient virtual balance. Available: Rs. ${formatNum(
+                balanceBefore
+              )}.`,
+          400
+        );
+      }
+    } else if (balanceBefore.lessThan(amountDecimal)) {
+      throw new AppError(
+        `Insufficient virtual balance. Available: Rs. ${Number(balanceBefore).toLocaleString("en-PK", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}.`,
+        400
+      );
+    }
   }
 
   const balanceAfter = isDebit
@@ -155,12 +221,15 @@ export async function getWalletSummary(userId: string) {
     throw new AppError("Virtual wallet account not found.", 404);
   }
 
-  const grouped = await prisma.transaction.groupBy({
-    by: ["type"],
-    where: { accountId: account.id },
-    _sum: { amount: true },
-    _count: { _all: true },
-  });
+  const [grouped, reservedCash] = await Promise.all([
+    prisma.transaction.groupBy({
+      by: ["type"],
+      where: { accountId: account.id },
+      _sum: { amount: true },
+      _count: { _all: true },
+    }),
+    computeReservedBuyCash(prisma, userId),
+  ]);
 
   let totalInitialCredit = 0;
   let totalDeposited = 0;
@@ -192,6 +261,12 @@ export async function getWalletSummary(userId: string) {
     }
   }
 
+  const balanceDecimal = new Prisma.Decimal(account.balance);
+  const withdrawableBalance = Prisma.Decimal.max(
+    new Prisma.Decimal(0),
+    balanceDecimal.minus(reservedCash)
+  );
+
   return {
     account: {
       id: account.id,
@@ -206,6 +281,8 @@ export async function getWalletSummary(userId: string) {
       totalBuyDebits,
       totalSellCredits,
       transactionCount,
+      reservedCash: Number(reservedCash.toFixed(2)),
+      withdrawableBalance: Number(withdrawableBalance.toFixed(2)),
     },
     isVirtual: true,
   };

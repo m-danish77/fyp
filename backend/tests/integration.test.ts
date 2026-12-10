@@ -86,11 +86,15 @@ describe("PSX Simulator Backend Integration Suite", () => {
     const traderBEmail = `test_b_${runId}@psxsim.local`;
     const testSymbol = `TS${String(runId).slice(-4)}`;
 
-    // 1. Health check
-    const health = await apiJson<{ status: string; database: string }>("/api/health");
-    assert.equal(health.status, 200);
-    assert.equal(health.data.status, "ok");
-    assert.equal(health.data.database, "connected");
+    // 1. Health check & Security Headers
+    const rawHealth = await fetch(`${baseUrl}/api/health`);
+    assert.equal(rawHealth.status, 200);
+    assert.equal(rawHealth.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(rawHealth.headers.get("x-frame-options"), "DENY");
+    assert.equal(rawHealth.headers.get("x-powered-by"), null);
+    const healthData = (await rawHealth.json()) as { status: string; database: string };
+    assert.equal(healthData.status, "ok");
+    assert.equal(healthData.database, "connected");
 
     // 2. Auth guards & Registration
     const unauthMe = await apiJson("/api/auth/me");
@@ -200,6 +204,25 @@ describe("PSX Simulator Backend Integration Suite", () => {
     );
     assert.equal(limitOrderRes.status, 201);
     assert.equal(limitOrderRes.data.order.status, "OPEN");
+
+    // Withdrawal must NOT consume cash reserved by the active LIMIT BUY order
+    const reservedWithdrawAttempt = await apiJson<{ error: string }>(
+      "/api/wallet/withdraw",
+      {
+        method: "POST",
+        token: tokenB,
+        body: JSON.stringify({ amount: 1000000 }),
+      }
+    );
+    assert.equal(reservedWithdrawAttempt.status, 400);
+    assert.match(reservedWithdrawAttempt.data.error, /reserved in open BUY orders/i);
+
+    const walletSummaryB = await apiJson<{
+      summary: { reservedCash: number; withdrawableBalance: number };
+    }>("/api/wallet", { token: tokenB });
+    assert.equal(walletSummaryB.status, 200);
+    assert.ok(walletSummaryB.data.summary.reservedCash > 0);
+    assert.ok(walletSummaryB.data.summary.withdrawableBalance < 1000000);
 
     const bookRes = await apiJson<{
       bids: Array<{ price: number; userOrdersCount: number }>;
@@ -481,5 +504,93 @@ describe("PSX Simulator Backend Integration Suite", () => {
     assert.ok(wsMessages.some((m) => m.type === "auth:ok"));
     assert.ok(wsMessages.some((m) => m.type === "market:snapshot"));
     assert.ok(wsMessages.some((m) => m.type === "market:ticks"));
+
+    // 9. Rejected LIMIT Order WebSocket Notification (order:updated REJECTED + portfolio:updated)
+    const preRejectStock = await apiJson<{ stock: { price: number } }>(
+      `/api/stocks/${testSymbol}`
+    );
+    assert.equal(preRejectStock.status, 200);
+    const restingLimitPrice = Number((preRejectStock.data.stock.price * 0.85).toFixed(2));
+    const triggerRejectPrice = Number((restingLimitPrice - 1).toFixed(2));
+
+    const restRejectOrder = await apiJson<{ order: { id: string; status: string } }>(
+      "/api/orders",
+      {
+        method: "POST",
+        token: tokenA,
+        body: JSON.stringify({
+          symbol: testSymbol,
+          side: "BUY",
+          orderType: "LIMIT",
+          quantity: 10,
+          limitPrice: restingLimitPrice,
+        }),
+      }
+    );
+    assert.equal(restRejectOrder.status, 201);
+    assert.equal(restRejectOrder.data.order.status, "OPEN");
+
+    const wsRejectMessages: Array<{
+      type: string;
+      order?: { id: string; status: string; rejectionReason?: string | null };
+    }> = [];
+    await new Promise<void>((resolve, reject) => {
+      const wsA = new WebSocket(`${wsUrl}?token=${encodeURIComponent(tokenA)}`);
+      const timeout = setTimeout(() => {
+        wsA.close();
+        reject(new Error("Timed out waiting for rejected order WS events"));
+      }, 8000);
+
+      let triggered = false;
+      wsA.on("message", (raw) => {
+        const parsed = JSON.parse(String(raw)) as {
+          type: string;
+          order?: { id: string; status: string; rejectionReason?: string | null };
+        };
+        wsRejectMessages.push(parsed);
+
+        if (parsed.type === "auth:ok" && !triggered) {
+          triggered = true;
+          void (async () => {
+            await prisma.account.update({
+              where: { userId: regA.data.user.id },
+              data: { balance: 1.0 },
+            });
+            await apiJson(`/api/admin/stocks/${testStockId}`, {
+              method: "PATCH",
+              token: adminToken,
+              body: JSON.stringify({ currentPrice: triggerRejectPrice }),
+            });
+          })().catch(reject);
+        }
+
+        const hasRejectedOrder = wsRejectMessages.some(
+          (m) =>
+            m.type === "order:updated" &&
+            m.order?.id === restRejectOrder.data.order.id &&
+            m.order?.status === "REJECTED"
+        );
+        const hasPortfolio = wsRejectMessages.some(
+          (m) => m.type === "portfolio:updated"
+        );
+        if (hasRejectedOrder && hasPortfolio) {
+          clearTimeout(timeout);
+          wsA.close();
+          resolve();
+        }
+      });
+
+      wsA.on("error", (err) => {
+        clearTimeout(timeout);
+        reject(err);
+      });
+    });
+
+    assert.ok(
+      wsRejectMessages.some(
+        (m) => m.type === "order:updated" && m.order?.status === "REJECTED"
+      )
+    );
+    assert.ok(wsRejectMessages.some((m) => m.type === "portfolio:updated"));
   });
 });

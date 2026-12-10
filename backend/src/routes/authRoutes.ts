@@ -1,6 +1,7 @@
 import { NextFunction, Response, Router } from "express";
 import { z } from "zod";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
+import { createRateLimiter } from "../middleware/rateLimit";
 import {
   changeUserPassword,
   getUserProfile,
@@ -33,7 +34,14 @@ const changePasswordSchema = z.object({
 
 export const authRouter = Router();
 
-authRouter.post("/register", async (req, res: Response, next: NextFunction) => {
+const authRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 30,
+  keyPrefix: "auth",
+  message: "Too many authentication attempts. Please wait a few minutes and try again.",
+});
+
+authRouter.post("/register", authRateLimit, async (req, res: Response, next: NextFunction) => {
   try {
     const parsed = registerSchema.parse(req.body);
     const result = await registerUser(parsed);
@@ -43,7 +51,7 @@ authRouter.post("/register", async (req, res: Response, next: NextFunction) => {
   }
 });
 
-authRouter.post("/login", async (req, res: Response, next: NextFunction) => {
+authRouter.post("/login", authRateLimit, async (req, res: Response, next: NextFunction) => {
   try {
     const parsed = loginSchema.parse(req.body);
     const result = await loginUser(parsed);

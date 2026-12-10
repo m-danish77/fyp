@@ -5,10 +5,9 @@ import { prisma } from "../lib/prisma";
 import { deleteCacheKeys } from "../lib/redis";
 import { MARKET_OVERVIEW_CACHE_KEY, setCachedQuotes } from "./marketCache";
 import { formatStockQuote, MarketIndexQuote, MarketQuote } from "./marketData";
-import { formatOrderDto } from "./orderService";
-import { getPortfolioSummary } from "./portfolioService";
+import { broadcastLimitMatchEvents } from "./orderEventPublisher";
 import { realtimeBus } from "./realtimeEvents";
-import { matchOpenLimitOrdersForStock } from "./tradingEngine";
+import { formatTradeDto, matchOpenLimitOrdersForStock } from "./tradingEngine";
 
 const MAX_TICK_MOVE_PCT = 0.0045; // +/- 0.45% per tick
 const CIRCUIT_BREAKER_PCT = 0.075; // +/- 7.5% from previousClose (PSX-inspired)
@@ -28,14 +27,19 @@ function getDayBucketUtc(date: Date): Date {
   );
 }
 
-function computeNextSimulatedPrice(stock: Stock): {
+function computeNextSimulatedPrice(
+  stock: Stock,
+  isNewTradingDay: boolean
+): {
   nextPrice: number;
   nextHigh: number;
   nextLow: number;
+  nextOpen: number;
+  nextPrevClose: number;
   volumeDelta: bigint;
 } {
   const current = Number(stock.currentPrice);
-  const prevClose = Number(stock.previousClose);
+  const prevClose = isNewTradingDay ? current : Number(stock.previousClose);
 
   // Slight mean reversion toward previousClose combined with bounded random noise.
   const driftFromClose = prevClose > 0 ? (current - prevClose) / prevClose : 0;
@@ -52,11 +56,23 @@ function computeNextSimulatedPrice(stock: Stock): {
     Math.min(upperBound, Math.max(lowerBound, rawNext))
   );
 
-  const nextHigh = Math.max(Number(stock.highPrice), nextPrice);
-  const nextLow = Math.min(Number(stock.lowPrice), nextPrice);
+  const nextHigh = isNewTradingDay
+    ? Math.max(current, nextPrice)
+    : Math.max(Number(stock.highPrice), nextPrice);
+  const nextLow = isNewTradingDay
+    ? Math.min(current, nextPrice)
+    : Math.min(Number(stock.lowPrice), nextPrice);
+  const nextOpen = isNewTradingDay ? nextPrice : Number(stock.openPrice);
   const volumeDelta = BigInt(500 + Math.floor(Math.random() * 14500));
 
-  return { nextPrice, nextHigh, nextLow, volumeDelta };
+  return {
+    nextPrice,
+    nextHigh,
+    nextLow,
+    nextOpen,
+    nextPrevClose: prevClose,
+    volumeDelta,
+  };
 }
 
 export function buildSimulatedIndices(quotes: MarketQuote[]): MarketIndexQuote[] {
@@ -128,8 +144,38 @@ export async function runMarketSimulationTick(): Promise<{
     const movedStockIds: string[] = [];
 
     for (const stock of stocks) {
-      const { nextPrice, nextHigh, nextLow, volumeDelta } =
-        computeNextSimulatedPrice(stock);
+      const [existingD1, existingM15] = await Promise.all([
+        prisma.priceHistory.findUnique({
+          where: {
+            stockId_timeframe_recordedAt: {
+              stockId: stock.id,
+              timeframe: PriceTimeframe.D1,
+              recordedAt: d1Bucket,
+            },
+          },
+          select: { id: true },
+        }),
+        prisma.priceHistory.findUnique({
+          where: {
+            stockId_timeframe_recordedAt: {
+              stockId: stock.id,
+              timeframe: PriceTimeframe.M15,
+              recordedAt: m15Bucket,
+            },
+          },
+          select: { high: true, low: true },
+        }),
+      ]);
+
+      const isNewTradingDay = !existingD1;
+      const {
+        nextPrice,
+        nextHigh,
+        nextLow,
+        nextOpen,
+        nextPrevClose,
+        volumeDelta,
+      } = computeNextSimulatedPrice(stock, isNewTradingDay);
 
       const updated = await prisma.stock.update({
         where: { id: stock.id },
@@ -137,9 +183,24 @@ export async function runMarketSimulationTick(): Promise<{
           currentPrice: nextPrice,
           highPrice: nextHigh,
           lowPrice: nextLow,
-          volume: { increment: volumeDelta },
+          ...(isNewTradingDay
+            ? {
+                previousClose: nextPrevClose,
+                openPrice: nextOpen,
+                volume: volumeDelta,
+              }
+            : {
+                volume: { increment: volumeDelta },
+              }),
         },
       });
+
+      const m15High = existingM15
+        ? Math.max(Number(existingM15.high), nextPrice)
+        : Math.max(Number(stock.currentPrice), nextPrice);
+      const m15Low = existingM15
+        ? Math.min(Number(existingM15.low), nextPrice)
+        : Math.min(Number(stock.currentPrice), nextPrice);
 
       // Keep intraday M15 and today's D1 candles aligned with live simulation.
       await Promise.all([
@@ -152,8 +213,8 @@ export async function runMarketSimulationTick(): Promise<{
             },
           },
           update: {
-            high: Math.max(Number(stock.currentPrice), nextPrice),
-            low: Math.min(Number(stock.currentPrice), nextPrice),
+            high: m15High,
+            low: m15Low,
             close: nextPrice,
             volume: { increment: volumeDelta },
           },
@@ -161,8 +222,8 @@ export async function runMarketSimulationTick(): Promise<{
             stockId: stock.id,
             timeframe: PriceTimeframe.M15,
             open: Number(stock.currentPrice),
-            high: Math.max(Number(stock.currentPrice), nextPrice),
-            low: Math.min(Number(stock.currentPrice), nextPrice),
+            high: m15High,
+            low: m15Low,
             close: nextPrice,
             volume: volumeDelta,
             recordedAt: m15Bucket,
@@ -185,7 +246,7 @@ export async function runMarketSimulationTick(): Promise<{
           create: {
             stockId: stock.id,
             timeframe: PriceTimeframe.D1,
-            open: Number(stock.openPrice),
+            open: nextOpen,
             high: nextHigh,
             low: nextLow,
             close: nextPrice,
@@ -199,9 +260,10 @@ export async function runMarketSimulationTick(): Promise<{
       movedStockIds.push(updated.id);
     }
 
-    // Evaluate open LIMIT orders for stocks that ticked.
+    // Evaluate open LIMIT orders for stocks that ticked and emit matched/rejected events.
     let matchedOrdersCount = 0;
-    const affectedUsers = new Set<string>();
+    const allMatchedTrades: ReturnType<typeof formatTradeDto>[] = [];
+    const allRejectedOrderIds: string[] = [];
 
     for (const stockId of movedStockIds) {
       const hasOpenLimit = await prisma.order.count({
@@ -214,44 +276,15 @@ export async function runMarketSimulationTick(): Promise<{
 
       const matchRes = await matchOpenLimitOrdersForStock(stockId);
       matchedOrdersCount += matchRes.matchedCount;
-
-      for (const trade of matchRes.trades) {
-        const orderRow = await prisma.order.findUnique({
-          where: { id: trade.orderId },
-          include: {
-            stock: {
-              select: {
-                id: true,
-                symbol: true,
-                name: true,
-                sector: true,
-                currentPrice: true,
-              },
-            },
-          },
-        });
-        if (!orderRow) continue;
-
-        affectedUsers.add(orderRow.userId);
-        realtimeBus.emitUserOrderUpdate({
-          type: "order:updated",
-          userId: orderRow.userId,
-          order: formatOrderDto(orderRow),
-          trade,
-          timestamp: now.toISOString(),
-        });
-      }
+      allMatchedTrades.push(...matchRes.trades);
+      allRejectedOrderIds.push(...matchRes.rejectedOrderIds);
     }
 
-    for (const userId of affectedUsers) {
-      const portfolio = await getPortfolioSummary(userId);
-      realtimeBus.emitUserPortfolioUpdate({
-        type: "portfolio:updated",
-        userId,
-        summary: portfolio.summary,
-        holdings: portfolio.holdings,
-        timestamp: now.toISOString(),
-      });
+    if (allMatchedTrades.length > 0 || allRejectedOrderIds.length > 0) {
+      await broadcastLimitMatchEvents(
+        { trades: allMatchedTrades, rejectedOrderIds: allRejectedOrderIds },
+        now.toISOString()
+      );
     }
 
     const indices = buildSimulatedIndices(updatedQuotes);

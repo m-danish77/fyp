@@ -12,6 +12,7 @@ import { invalidateMarketCache } from "./marketCache";
 import { formatStockQuote, marketDataService } from "./marketData";
 import { buildSimulatedIndices } from "./marketSimulator";
 import { cancelUserOrder, formatOrderDto } from "./orderService";
+import { broadcastLimitMatchEvents } from "./orderEventPublisher";
 import { getPortfolioSummary } from "./portfolioService";
 import { realtimeBus } from "./realtimeEvents";
 import { formatTradeDto, matchOpenLimitOrdersForStock } from "./tradingEngine";
@@ -534,45 +535,7 @@ export async function updateAdminStock(
   if (input.currentPrice !== undefined && updated.isActive) {
     const matchRes = await matchOpenLimitOrdersForStock(updated.id);
     matchedOrdersCount = matchRes.matchedCount;
-    const affectedUsers = new Set<string>();
-    const nowIso = new Date().toISOString();
-
-    for (const trade of matchRes.trades) {
-      const orderRow = await prisma.order.findUnique({
-        where: { id: trade.orderId },
-        include: {
-          stock: {
-            select: {
-              id: true,
-              symbol: true,
-              name: true,
-              sector: true,
-              currentPrice: true,
-            },
-          },
-        },
-      });
-      if (!orderRow) continue;
-      affectedUsers.add(orderRow.userId);
-      realtimeBus.emitUserOrderUpdate({
-        type: "order:updated",
-        userId: orderRow.userId,
-        order: formatOrderDto(orderRow),
-        trade,
-        timestamp: nowIso,
-      });
-    }
-
-    for (const userId of affectedUsers) {
-      const portfolio = await getPortfolioSummary(userId);
-      realtimeBus.emitUserPortfolioUpdate({
-        type: "portfolio:updated",
-        userId,
-        summary: portfolio.summary,
-        holdings: portfolio.holdings,
-        timestamp: nowIso,
-      });
-    }
+    await broadcastLimitMatchEvents(matchRes);
   }
 
   await broadcastCurrentMarketSnapshot();
