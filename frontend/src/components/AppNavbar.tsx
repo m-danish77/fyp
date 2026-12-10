@@ -2,12 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
 import { FALLBACK_INDICES, formatPKR } from "@/data/mockDashboard";
 import { API_BASE_URL } from "@/lib/api";
 import { IndexPreview, MarketPreviewResponse } from "@/types/market";
+
+const subscribeToNothing = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
 
 const NAV_LINKS = [
   { href: "/", label: "Dashboard" },
@@ -29,11 +33,25 @@ export function AppNavbar() {
   const [fallbackIndices, setFallbackIndices] =
     useState<IndexPreview[]>(FALLBACK_INDICES);
   const [apiConnected, setApiConnected] = useState<boolean | null>(null);
+  // False during SSR and hydration, true once React is running on the client.
+  const hasMounted = useSyncExternalStore(
+    subscribeToNothing,
+    getClientSnapshot,
+    getServerSnapshot
+  );
 
-  const indices =
-    connectionState === "connected" && liveIndices.length > 0
-      ? liveIndices
-      : fallbackIndices;
+  // The first client render must match the server HTML. Live WebSocket data
+  // can arrive before this Suspense boundary hydrates, so keep the static
+  // fallback snapshot until after mount, then switch to the live values.
+  const indices = !hasMounted
+    ? FALLBACK_INDICES
+    : connectionState === "connected" && liveIndices.length > 0
+    ? liveIndices
+    : fallbackIndices;
+
+  const displayConnectionState = hasMounted ? connectionState : "connecting";
+  const displayApiConnected = hasMounted ? apiConnected : null;
+  const displayMarketStatus = hasMounted ? marketStatus : "SIMULATED_OPEN";
 
   useEffect(() => {
     let active = true;
@@ -138,7 +156,7 @@ export function AppNavbar() {
                 </Link>
               );
             })}
-            {user?.role === "ADMIN" && (
+            {hasMounted && user?.role === "ADMIN" && (
               <Link
                 href="/admin"
                 className={`rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
@@ -155,39 +173,39 @@ export function AppNavbar() {
           <div className="flex items-center gap-2.5">
             <span
               className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium md:inline-flex ${
-                connectionState === "connected"
+                displayConnectionState === "connected"
                   ? "bg-emerald-50 text-emerald-700"
-                  : apiConnected === true
+                  : displayApiConnected === true
                   ? "bg-emerald-50 text-emerald-700"
-                  : apiConnected === false
+                  : displayApiConnected === false
                   ? "bg-slate-100 text-slate-600"
                   : "bg-blue-50 text-blue-700"
               }`}
-              title={`Backend API (${API_BASE_URL}) · Market: ${marketStatus}`}
+              title={`Backend API (${API_BASE_URL}) · Market: ${displayMarketStatus}`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  connectionState === "connected"
+                  displayConnectionState === "connected"
                     ? "animate-pulse bg-emerald-500"
-                    : apiConnected === true
+                    : displayApiConnected === true
                     ? "bg-emerald-500"
-                    : apiConnected === false
+                    : displayApiConnected === false
                     ? "bg-slate-400"
                     : "bg-blue-500"
                 }`}
               />
-              {connectionState === "connected"
-                ? marketStatus === "SIMULATED_CLOSED"
+              {displayConnectionState === "connected"
+                ? displayMarketStatus === "SIMULATED_CLOSED"
                   ? "WS · Closed"
                   : "WS Live"
-                : apiConnected === true
+                : displayApiConnected === true
                 ? "API Live"
-                : apiConnected === false
+                : displayApiConnected === false
                 ? "Preview Mode"
                 : "Connecting..."}
             </span>
 
-            {!isLoading && user ? (
+            {hasMounted && !isLoading && user ? (
               <div className="flex items-center gap-2">
                 <Link
                   href="/funds"
