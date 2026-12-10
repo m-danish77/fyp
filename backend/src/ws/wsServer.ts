@@ -1,0 +1,268 @@
+import { IncomingMessage, Server as HttpServer } from "node:http";
+import { WebSocket, WebSocketServer } from "ws";
+import { prisma } from "../lib/prisma";
+import { marketDataService } from "../services/marketData";
+import { buildSimulatedIndices } from "../services/marketSimulator";
+import { realtimeBus } from "../services/realtimeEvents";
+import { verifyAccessToken } from "../utils/jwt";
+
+export type WsChannel = "market:ticks" | "orders" | "portfolio";
+
+interface ClientMeta {
+  userId: string | null;
+  channels: Set<WsChannel>;
+  isAlive: boolean;
+}
+
+interface IncomingWsMessage {
+  type?: string;
+  token?: string | null;
+  channels?: string[];
+}
+
+function safeSend(ws: WebSocket, payload: unknown) {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+async function resolveUserIdFromToken(token: string): Promise<string | null> {
+  try {
+    const payload = verifyAccessToken(token);
+    const user = await prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: { id: true, isActive: true },
+    });
+    return user && user.isActive ? user.id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Attaches a WebSocket server at `/ws` onto the shared HTTP server for
+ * real-time market ticks and authenticated order/portfolio notifications.
+ */
+export function attachWebSocketServer(httpServer: HttpServer) {
+  const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+  const clients = new Map<WebSocket, ClientMeta>();
+  const userSockets = new Map<string, Set<WebSocket>>();
+  const userUnsubscribers = new Map<string, () => void>();
+
+  function detachUserSocket(ws: WebSocket, userId: string | null) {
+    if (!userId) return;
+    const set = userSockets.get(userId);
+    if (!set) return;
+    set.delete(ws);
+    if (set.size === 0) {
+      userSockets.delete(userId);
+      const unsub = userUnsubscribers.get(userId);
+      unsub?.();
+      userUnsubscribers.delete(userId);
+    }
+  }
+
+  function attachUserSocket(ws: WebSocket, userId: string) {
+    let set = userSockets.get(userId);
+    if (!set) {
+      set = new Set();
+      userSockets.set(userId, set);
+
+      const unsubOrder = realtimeBus.onUserOrderUpdate(userId, (event) => {
+        const sockets = userSockets.get(userId);
+        if (!sockets) return;
+        for (const clientWs of sockets) {
+          const meta = clients.get(clientWs);
+          if (meta?.channels.has("orders")) {
+            safeSend(clientWs, event);
+          }
+        }
+      });
+
+      const unsubPortfolio = realtimeBus.onUserPortfolioUpdate(
+        userId,
+        (event) => {
+          const sockets = userSockets.get(userId);
+          if (!sockets) return;
+          for (const clientWs of sockets) {
+            const meta = clients.get(clientWs);
+            if (meta?.channels.has("portfolio")) {
+              safeSend(clientWs, event);
+            }
+          }
+        }
+      );
+
+      userUnsubscribers.set(userId, () => {
+        unsubOrder();
+        unsubPortfolio();
+      });
+    }
+    set.add(ws);
+  }
+
+  const unsubTicks = realtimeBus.onMarketTicks((event) => {
+    for (const [ws, meta] of clients.entries()) {
+      if (meta.channels.has("market:ticks")) {
+        safeSend(ws, event);
+      }
+    }
+  });
+
+  wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
+    const meta: ClientMeta = {
+      userId: null,
+      channels: new Set<WsChannel>(["market:ticks"]),
+      isAlive: true,
+    };
+    clients.set(ws, meta);
+
+    ws.on("pong", () => {
+      meta.isAlive = true;
+    });
+
+    // Authenticate initial connection if `?token=` query param is supplied.
+    const urlObj = new URL(req.url ?? "/ws", "http://localhost");
+    const queryToken = urlObj.searchParams.get("token");
+
+    void (async () => {
+      if (queryToken) {
+        const verifiedUserId = await resolveUserIdFromToken(queryToken);
+        if (verifiedUserId && clients.has(ws)) {
+          meta.userId = verifiedUserId;
+          meta.channels.add("orders");
+          meta.channels.add("portfolio");
+          attachUserSocket(ws, verifiedUserId);
+          safeSend(ws, { type: "auth:ok", userId: verifiedUserId });
+        }
+      }
+
+      try {
+        const overview = await marketDataService.getMarketOverview();
+        safeSend(ws, {
+          type: "market:snapshot",
+          marketStatus: overview.marketStatus,
+          indices: buildSimulatedIndices(overview.stocks),
+          quotes: overview.stocks,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        console.error("[WS Snapshot Error]", err);
+      }
+    })();
+
+    ws.on("message", (raw) => {
+      void (async () => {
+        let msg: IncomingWsMessage;
+        try {
+          msg = JSON.parse(raw.toString()) as IncomingWsMessage;
+        } catch {
+          safeSend(ws, { type: "error", message: "Invalid JSON payload." });
+          return;
+        }
+
+        if (msg.type === "ping") {
+          safeSend(ws, { type: "pong", timestamp: new Date().toISOString() });
+          return;
+        }
+
+        if (msg.type === "auth") {
+          if (!msg.token) {
+            detachUserSocket(ws, meta.userId);
+            meta.userId = null;
+            meta.channels.delete("orders");
+            meta.channels.delete("portfolio");
+            safeSend(ws, { type: "auth:cleared" });
+            return;
+          }
+
+          const verifiedUserId = await resolveUserIdFromToken(msg.token);
+          if (!verifiedUserId) {
+            safeSend(ws, {
+              type: "auth:error",
+              message: "Invalid or expired authentication token.",
+            });
+            return;
+          }
+
+          if (meta.userId && meta.userId !== verifiedUserId) {
+            detachUserSocket(ws, meta.userId);
+          }
+          meta.userId = verifiedUserId;
+          meta.channels.add("orders");
+          meta.channels.add("portfolio");
+          attachUserSocket(ws, verifiedUserId);
+          safeSend(ws, { type: "auth:ok", userId: verifiedUserId });
+          return;
+        }
+
+        if (msg.type === "subscribe" && Array.isArray(msg.channels)) {
+          for (const ch of msg.channels) {
+            if (ch === "market:ticks") {
+              meta.channels.add("market:ticks");
+            } else if (
+              (ch === "orders" || ch === "portfolio") &&
+              meta.userId
+            ) {
+              meta.channels.add(ch);
+            }
+          }
+          safeSend(ws, {
+            type: "subscribed",
+            channels: Array.from(meta.channels),
+          });
+          return;
+        }
+
+        if (msg.type === "unsubscribe" && Array.isArray(msg.channels)) {
+          for (const ch of msg.channels) {
+            if (
+              ch === "market:ticks" ||
+              ch === "orders" ||
+              ch === "portfolio"
+            ) {
+              meta.channels.delete(ch);
+            }
+          }
+          safeSend(ws, {
+            type: "subscribed",
+            channels: Array.from(meta.channels),
+          });
+        }
+      })();
+    });
+
+    ws.on("close", () => {
+      detachUserSocket(ws, meta.userId);
+      clients.delete(ws);
+    });
+  });
+
+  const heartbeatInterval = setInterval(() => {
+    for (const [ws, meta] of clients.entries()) {
+      if (!meta.isAlive) {
+        detachUserSocket(ws, meta.userId);
+        clients.delete(ws);
+        ws.terminate();
+        continue;
+      }
+      meta.isAlive = false;
+      ws.ping();
+    }
+  }, 30_000);
+
+  return {
+    close: () =>
+      new Promise<void>((resolve) => {
+        clearInterval(heartbeatInterval);
+        unsubTicks();
+        for (const unsub of userUnsubscribers.values()) {
+          unsub();
+        }
+        userUnsubscribers.clear();
+        userSockets.clear();
+        clients.clear();
+        wss.close(() => resolve());
+      }),
+  };
+}
