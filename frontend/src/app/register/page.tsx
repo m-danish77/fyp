@@ -2,16 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { PasswordRequirements } from "@/components/PasswordRequirements";
-import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { ApiError } from "@/lib/api";
 import { getPasswordValidationError } from "@/lib/passwordPolicy";
 
 export default function RegisterPage() {
   const router = useRouter();
-  const { register, loginWithGoogle } = useAuth();
+  const { register } = useAuth();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -49,24 +48,6 @@ export default function RegisterPage() {
     }
   };
 
-  const handleGoogleCredential = useCallback(
-    async (credential: string) => {
-      setError(null);
-      setSubmitting(true);
-      try {
-        await loginWithGoogle(credential);
-        router.push("/");
-      } finally {
-        setSubmitting(false);
-      }
-    },
-    [loginWithGoogle, router]
-  );
-
-  const handleGoogleError = useCallback((message: string) => {
-    setError(message);
-  }, []);
-
   return (
     <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-10">
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
@@ -91,21 +72,6 @@ export default function RegisterPage() {
             {error}
           </div>
         )}
-
-        <GoogleSignInButton
-          mode="signup"
-          disabled={submitting}
-          onCredential={handleGoogleCredential}
-          onError={handleGoogleError}
-        />
-
-        <div className="my-5 flex items-center gap-3">
-          <span className="h-px flex-1 bg-slate-200" />
-          <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-            or sign up with email
-          </span>
-          <span className="h-px flex-1 bg-slate-200" />
-        </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

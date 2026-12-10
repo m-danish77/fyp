@@ -15,6 +15,7 @@ An academic full-stack stock trading and portfolio management simulator modeled 
 - **Portfolio & P&L Analytics:** Real-time calculation of invested value, current holdings value, unrealized P&L (`Rs.` & `%`), realized P&L across the trade ledger, day change, and total account equity.
 - **Real-Time WebSockets & Redis:** Simulated market tick generator (`±0.45%` per tick, `±7.5%` circuit-breaker band), Redis quote caching + Pub/Sub fan-out, and WebSocket streams (`/ws`) for live ticks, order updates, and portfolio refreshes without page reload.
 - **Role-Based Admin Dashboard (`/admin`):** Manage simulated market open/closed status, trigger manual simulation ticks, add/edit/enable/disable stock instruments (with Redis cache invalidation), manage users (`TRADER` / `ADMIN`, suspend/activate), monitor/cancel orders, and audit trades & wallet transactions.
+- **Light & Dark Themes:** A navbar sun/moon toggle with persistent preference (`localStorage`), OS-preference fallback, and no flash of the wrong theme on load.
 
 ---
 
@@ -66,8 +67,8 @@ Standard trader accounts can be registered directly at `/register` and automatic
 ### Seeded Market Universe
 `npx prisma db seed` loads **80 simulated PSX equities across 21 sectors** — banks, oil & gas, refinery, cement, fertilizer, power, textiles, automobiles, technology, pharmaceuticals, food, insurance, steel, and more. Seeding is non-destructive: re-running it adds any missing symbols without overwriting live simulated prices, volumes, or candles.
 
-### Google Sign-In (Optional)
-The login and registration pages include a **Continue with Google** button. It needs a Google OAuth **Web client ID** (no client secret is required):
+### Google Sign-In (Backend Ready, UI Disabled)
+The frontend **Continue with Google** button is currently hidden. The backend endpoint (`POST /api/auth/google`) remains implemented and verified so it can be re-enabled later without rebuilding the flow. To re-enable it, restore the button component and set:
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), configure an OAuth consent screen (External) and add your test users if the app is still in testing mode.
 2. Create **Credentials → OAuth client ID → Web application**.
@@ -80,9 +81,12 @@ The login and registration pages include a **Continue with Google** button. It n
    # frontend/.env.local
    NEXT_PUBLIC_GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
    ```
-5. Restart the backend and frontend.
+5. Restore the button in the login/register pages and restart both servers.
 
-The backend verifies the Google ID token, links the account by verified email if it already exists, and gives first-time Google users the same Rs. 1,000,000 virtual wallet. Until the client ID is configured, the button is still visible and shows a setup notice when clicked.
+The backend verifies the Google ID token, links the account by verified email if it already exists, and gives first-time Google users the same Rs. 1,000,000 virtual wallet.
+
+### Dark Mode
+The navbar has a sun/moon toggle. The preference is stored in `localStorage` under `psx-theme`, defaults to the operating system's colour scheme, and is applied before first paint so there is no flash of the wrong theme. The palette is mapped once in `frontend/src/app/globals.css`, so pages and components added later inherit the theme automatically.
 
 ---
 

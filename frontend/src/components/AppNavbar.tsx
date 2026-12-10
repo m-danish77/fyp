@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { FALLBACK_INDICES, formatPKR } from "@/data/mockDashboard";
 import { API_BASE_URL } from "@/lib/api";
 import { IndexPreview, MarketPreviewResponse } from "@/types/market";
@@ -171,6 +172,7 @@ export function AppNavbar() {
           </nav>
 
           <div className="flex items-center gap-2.5">
+            <ThemeToggle />
             <span
               className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium md:inline-flex ${
                 displayConnectionState === "connected"

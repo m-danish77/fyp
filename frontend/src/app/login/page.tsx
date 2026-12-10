@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { ApiError } from "@/lib/api";
 import {
   PASSWORD_POLICY_SUMMARY,
@@ -13,7 +12,7 @@ import {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login, loginWithGoogle } = useAuth();
+  const { login } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -44,24 +43,6 @@ export default function LoginPage() {
     }
   };
 
-  const handleGoogleCredential = useCallback(
-    async (credential: string) => {
-      setError(null);
-      setSubmitting(true);
-      try {
-        await loginWithGoogle(credential);
-        router.push("/");
-      } finally {
-        setSubmitting(false);
-      }
-    },
-    [loginWithGoogle, router]
-  );
-
-  const handleGoogleError = useCallback((message: string) => {
-    setError(message);
-  }, []);
-
   return (
     <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-12">
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
@@ -82,20 +63,6 @@ export default function LoginPage() {
             {error}
           </div>
         )}
-
-        <GoogleSignInButton
-          disabled={submitting}
-          onCredential={handleGoogleCredential}
-          onError={handleGoogleError}
-        />
-
-        <div className="my-5 flex items-center gap-3">
-          <span className="h-px flex-1 bg-slate-200" />
-          <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-            or use email
-          </span>
-          <span className="h-px flex-1 bg-slate-200" />
-        </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

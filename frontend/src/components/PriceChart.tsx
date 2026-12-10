@@ -174,7 +174,7 @@ export function PriceChart({
               y1={y}
               x2={width - padX}
               y2={y}
-              stroke="#e2e8f0"
+              stroke="var(--chart-grid)"
               strokeDasharray="4 4"
               strokeWidth="1"
             />
@@ -197,7 +197,7 @@ export function PriceChart({
             y1={padY}
             x2={activeCoord.x}
             y2={height - padY}
-            stroke="#94a3b8"
+            stroke="var(--chart-crosshair)"
             strokeDasharray="3 3"
             strokeWidth="1"
           />
@@ -209,7 +209,7 @@ export function PriceChart({
             cy={activeCoord.y}
             r="4.5"
             fill={strokeColor}
-            stroke="#ffffff"
+            stroke="var(--chart-point-border)"
             strokeWidth="2"
           />
         )}
