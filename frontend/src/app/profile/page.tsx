@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { PasswordRequirements } from "@/components/PasswordRequirements";
 import { formatPKR } from "@/data/mockDashboard";
 import { ApiError, apiFetch } from "@/lib/api";
+import { getPasswordValidationError } from "@/lib/passwordPolicy";
 import { AccountSummary, AuthUser } from "@/types/auth";
 
 function ProfileDetailsForm({
@@ -56,6 +58,13 @@ function ProfileDetailsForm({
     e.preventDefault();
     setPwMsg(null);
     setPwErr(null);
+
+    const passwordError = getPasswordValidationError(newPassword);
+    if (passwordError) {
+      setPwErr(passwordError);
+      return;
+    }
+
     setSavingPw(true);
     try {
       await apiFetch("/api/auth/change-password", {
@@ -203,11 +212,13 @@ function ProfileDetailsForm({
             <input
               type="password"
               required
-              minLength={6}
+              autoComplete="new-password"
+              aria-describedby="password-requirements"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
             />
+            <PasswordRequirements password={newPassword} />
           </div>
 
           <button

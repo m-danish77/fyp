@@ -7,6 +7,7 @@ import { isOrderImmediatelyExecutable } from "../src/services/tradingEngine";
 import { createRateLimiter } from "../src/middleware/rateLimit";
 import { AppError } from "../src/utils/errors";
 import { signAccessToken, verifyAccessToken } from "../src/utils/jwt";
+import { passwordSchema } from "../src/utils/passwordPolicy";
 
 describe("Trading Engine Unit Tests", () => {
   it("always executes MARKET orders immediately regardless of side", () => {
@@ -173,5 +174,34 @@ describe("Auth JWT & Error Utilities", () => {
     assert.equal(nextCalls, 2);
     assert.equal(statusCode, 429);
     assert.ok(Number(headers["Retry-After"]) >= 1);
+  });
+});
+
+describe("Password Policy Unit Tests", () => {
+  it("accepts passwords that satisfy every rule", () => {
+    for (const password of ["Password123!", "Admin@123456", "Z9$shortish"]) {
+      assert.equal(
+        passwordSchema.safeParse(password).success,
+        true,
+        `expected "${password}" to be accepted`
+      );
+    }
+  });
+
+  it("rejects passwords that break each individual rule", () => {
+    const cases: Array<{ password: string; expected: RegExp }> = [
+      { password: "Ab1!", expected: /at least 8 characters/i },
+      { password: "password1!", expected: /uppercase/i },
+      { password: "Password!!", expected: /one number/i },
+      { password: "Password12", expected: /special character/i },
+    ];
+
+    for (const { password, expected } of cases) {
+      const result = passwordSchema.safeParse(password);
+      assert.equal(result.success, false, `expected "${password}" to be rejected`);
+      if (!result.success) {
+        assert.match(result.error.issues[0]?.message ?? "", expected);
+      }
+    }
   });
 });

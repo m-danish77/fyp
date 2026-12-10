@@ -2,6 +2,7 @@ import { NextFunction, Response, Router } from "express";
 import { z } from "zod";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
 import { createRateLimiter } from "../middleware/rateLimit";
+import { passwordSchema } from "../utils/passwordPolicy";
 import {
   changeUserPassword,
   getUserProfile,
@@ -13,13 +14,13 @@ import {
 const registerSchema = z.object({
   fullName: z.string().trim().min(2, "Full name must be at least 2 characters").max(100),
   email: z.string().trim().email("Please provide a valid email address"),
-  password: z.string().min(6, "Password must be at least 6 characters").max(100),
+  password: passwordSchema,
   phone: z.string().trim().max(30).optional(),
 });
 
 const loginSchema = z.object({
   email: z.string().trim().email("Please provide a valid email address"),
-  password: z.string().min(1, "Password is required"),
+  password: passwordSchema,
 });
 
 const updateProfileSchema = z.object({
@@ -29,7 +30,7 @@ const updateProfileSchema = z.object({
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "Current password is required"),
-  newPassword: z.string().min(6, "New password must be at least 6 characters").max(100),
+  newPassword: passwordSchema,
 });
 
 export const authRouter = Router();

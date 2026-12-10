@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import {
+  PASSWORD_POLICY_SUMMARY,
+  getPasswordValidationError,
+} from "@/lib/passwordPolicy";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -17,6 +21,13 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    const passwordError = getPasswordValidationError(password);
+    if (passwordError) {
+      setError(passwordError);
+      return;
+    }
+
     setSubmitting(true);
     try {
       await login({ email, password });
@@ -83,11 +94,19 @@ export default function LoginPage() {
               id="login-password"
               type="password"
               required
+              autoComplete="current-password"
+              aria-describedby="login-password-hint"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
             />
+            <p
+              id="login-password-hint"
+              className="mt-1 text-[11px] text-slate-500"
+            >
+              {PASSWORD_POLICY_SUMMARY}
+            </p>
           </div>
 
           <button

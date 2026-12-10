@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { PasswordRequirements } from "@/components/PasswordRequirements";
 import { ApiError } from "@/lib/api";
+import { getPasswordValidationError } from "@/lib/passwordPolicy";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -19,6 +21,13 @@ export default function RegisterPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    const passwordError = getPasswordValidationError(password);
+    if (passwordError) {
+      setError(passwordError);
+      return;
+    }
+
     setSubmitting(true);
     try {
       await register({
@@ -130,12 +139,14 @@ export default function RegisterPage() {
               id="reg-password"
               type="password"
               required
-              minLength={6}
+              autoComplete="new-password"
+              aria-describedby="password-requirements"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimum 6 characters"
+              placeholder="Minimum 8 characters"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
             />
+            <PasswordRequirements password={password} />
           </div>
 
           <button

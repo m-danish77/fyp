@@ -8,6 +8,11 @@ import {
   INITIAL_VIRTUAL_CASH_PKR,
 } from "../src/data/mockDashboard.ts";
 import { ApiError, apiFetch } from "../src/lib/api.ts";
+import {
+  getPasswordValidationError,
+  isPasswordValid,
+  PASSWORD_RULES,
+} from "../src/lib/passwordPolicy.ts";
 
 describe("Frontend Currency & Market Helpers", () => {
   it("formats PKR currency values with two decimal places", () => {
@@ -83,5 +88,36 @@ describe("Frontend API Client", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe("Password Policy Helper", () => {
+  it("accepts passwords with length, uppercase, number, and special characters", () => {
+    for (const password of ["Password123!", "Admin@123456", "Z9$shortish"]) {
+      assert.equal(isPasswordValid(password), true, password);
+      assert.equal(getPasswordValidationError(password), null, password);
+      for (const rule of PASSWORD_RULES) {
+        assert.equal(rule.test(password), true, `${rule.id}: ${password}`);
+      }
+    }
+  });
+
+  it("returns the first unmet requirement for weak passwords", () => {
+    assert.equal(
+      getPasswordValidationError("Ab1!"),
+      "Password must be at least 8 characters."
+    );
+    assert.equal(
+      getPasswordValidationError("password1!"),
+      "Password must include at least one uppercase letter."
+    );
+    assert.equal(
+      getPasswordValidationError("Password!!"),
+      "Password must include at least one number."
+    );
+    assert.equal(
+      getPasswordValidationError("Password12"),
+      "Password must include at least one special character."
+    );
   });
 });
