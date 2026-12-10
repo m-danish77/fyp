@@ -138,6 +138,154 @@ const SEED_STOCKS: SeedStockInput[] = [
   },
 ];
 
+interface CompactSeedStock {
+  symbol: string;
+  name: string;
+  sector: string;
+  price: number;
+  volume: number;
+}
+
+function roundSeedPrice(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * Expands a compact stock row into full OHLC data. The derived values are
+ * deterministic per symbol, so the seeded candles stay realistic without
+ * repeating six nearly identical fields for every company.
+ */
+function expandSeedStock(input: CompactSeedStock): SeedStockInput {
+  const seed = input.symbol
+    .split("")
+    .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const driftPct = ((seed % 31) - 15) / 1000; // -1.5% to +1.5%
+  const previousClose = roundSeedPrice(input.price / (1 + driftPct));
+  const openPrice = roundSeedPrice(
+    previousClose * (1 + ((seed % 7) - 3) / 1000)
+  );
+  const highPrice = roundSeedPrice(
+    Math.max(input.price, openPrice) * (1 + 0.004 + (seed % 5) / 1000)
+  );
+  const lowPrice = roundSeedPrice(
+    Math.min(input.price, openPrice) * (1 - 0.004 - (seed % 4) / 1000)
+  );
+
+  return {
+    symbol: input.symbol,
+    name: input.name,
+    sector: input.sector,
+    currentPrice: input.price,
+    previousClose,
+    openPrice,
+    highPrice,
+    lowPrice,
+    volume: BigInt(input.volume),
+  };
+}
+
+/**
+ * 70 additional PSX-inspired equities, bringing the seeded universe to 80.
+ * Prices are simulated but kept in realistic PKR ranges per sector.
+ */
+const ADDITIONAL_SEED_STOCKS: SeedStockInput[] = (
+  [
+    // Commercial Banks
+    { symbol: "UBL", name: "United Bank Limited", sector: "Commercial Banks", price: 352.0, volume: 1_900_000 },
+    { symbol: "MEBL", name: "Meezan Bank Limited", sector: "Commercial Banks", price: 268.5, volume: 2_400_000 },
+    { symbol: "BAHL", name: "Bank AL Habib Limited", sector: "Commercial Banks", price: 118.4, volume: 1_100_000 },
+    { symbol: "ABL", name: "Allied Bank Limited", sector: "Commercial Banks", price: 142.6, volume: 850_000 },
+    { symbol: "AKBL", name: "Askari Bank Limited", sector: "Commercial Banks", price: 58.9, volume: 1_350_000 },
+    { symbol: "BOP", name: "The Bank of Punjab", sector: "Commercial Banks", price: 12.8, volume: 3_800_000 },
+    { symbol: "NBP", name: "National Bank of Pakistan", sector: "Commercial Banks", price: 42.5, volume: 2_900_000 },
+    { symbol: "FABL", name: "Faysal Bank Limited", sector: "Commercial Banks", price: 66.7, volume: 780_000 },
+    { symbol: "BAFL", name: "Bank Alfalah Limited", sector: "Commercial Banks", price: 82.4, volume: 1_250_000 },
+    // Oil & Gas
+    { symbol: "POL", name: "Pakistan Oilfields Limited", sector: "Oil & Gas Exploration", price: 720.5, volume: 310_000 },
+    { symbol: "MARI", name: "Mari Petroleum Company Limited", sector: "Oil & Gas Exploration", price: 3150.0, volume: 180_000 },
+    { symbol: "PSO", name: "Pakistan State Oil Company Limited", sector: "Oil & Gas Marketing", price: 382.5, volume: 2_100_000 },
+    { symbol: "APL", name: "Attock Petroleum Limited", sector: "Oil & Gas Marketing", price: 612.0, volume: 220_000 },
+    { symbol: "ATRL", name: "Attock Refinery Limited", sector: "Refinery", price: 335.0, volume: 480_000 },
+    { symbol: "NRL", name: "National Refinery Limited", sector: "Refinery", price: 285.6, volume: 260_000 },
+    { symbol: "SNGP", name: "Sui Northern Gas Pipelines Limited", sector: "Gas Distribution", price: 78.4, volume: 1_600_000 },
+    { symbol: "SSGC", name: "Sui Southern Gas Company Limited", sector: "Gas Distribution", price: 42.2, volume: 1_250_000 },
+    // Power
+    { symbol: "KEL", name: "K-Electric Limited", sector: "Power Generation", price: 4.65, volume: 15_000_000 },
+    { symbol: "KAPCO", name: "Kot Addu Power Company Limited", sector: "Power Generation", price: 42.8, volume: 2_400_000 },
+    { symbol: "NCPL", name: "Nishat Chunian Power Limited", sector: "Power Generation", price: 26.4, volume: 1_350_000 },
+    // Cement
+    { symbol: "DGKC", name: "D.G. Khan Cement Company Limited", sector: "Cement", price: 112.4, volume: 1_650_000 },
+    { symbol: "FCCL", name: "Fauji Cement Company Limited", sector: "Cement", price: 38.7, volume: 4_200_000 },
+    { symbol: "MLCF", name: "Maple Leaf Cement Factory Limited", sector: "Cement", price: 56.3, volume: 2_700_000 },
+    { symbol: "CHCC", name: "Cherat Cement Company Limited", sector: "Cement", price: 192.5, volume: 520_000 },
+    { symbol: "PIOC", name: "Pioneer Cement Limited", sector: "Cement", price: 148.2, volume: 610_000 },
+    { symbol: "POWER", name: "Power Cement Limited", sector: "Cement", price: 8.9, volume: 2_800_000 },
+    // Fertilizer
+    { symbol: "EFERT", name: "Engro Fertilizers Limited", sector: "Fertilizer", price: 218.4, volume: 2_300_000 },
+    { symbol: "FATIMA", name: "Fatima Fertilizer Company Limited", sector: "Fertilizer", price: 62.5, volume: 3_100_000 },
+    { symbol: "FFBL", name: "Fauji Fertilizer Bin Qasim Limited", sector: "Fertilizer", price: 53.8, volume: 2_600_000 },
+    // Textile
+    { symbol: "NML", name: "Nishat Mills Limited", sector: "Textile Composite", price: 88.5, volume: 1_050_000 },
+    { symbol: "NCL", name: "Nishat Chunian Limited", sector: "Textile Composite", price: 42.6, volume: 850_000 },
+    { symbol: "GATM", name: "Gul Ahmed Textile Mills Limited", sector: "Textile Composite", price: 34.8, volume: 720_000 },
+    { symbol: "ILP", name: "Interloop Limited", sector: "Textile Composite", price: 68.4, volume: 1_900_000 },
+    // Automobile
+    { symbol: "INDU", name: "Indus Motor Company Limited", sector: "Automobile Assembler", price: 1850.0, volume: 210_000 },
+    { symbol: "HCAR", name: "Honda Atlas Cars Pakistan Limited", sector: "Automobile Assembler", price: 320.5, volume: 380_000 },
+    { symbol: "PSMC", name: "Pak Suzuki Motor Company Limited", sector: "Automobile Assembler", price: 125.4, volume: 540_000 },
+    { symbol: "MTL", name: "Millat Tractors Limited", sector: "Automobile Assembler", price: 715.0, volume: 260_000 },
+    { symbol: "ATLH", name: "Atlas Honda Limited", sector: "Automobile Assembler", price: 780.5, volume: 190_000 },
+    // Technology & Communication
+    { symbol: "PTC", name: "Pakistan Telecommunication Company Limited", sector: "Technology & Communication", price: 18.6, volume: 4_500_000 },
+    { symbol: "AVN", name: "Avanceon Limited", sector: "Technology & Communication", price: 62.4, volume: 1_100_000 },
+    { symbol: "NETSOL", name: "NetSol Technologies Limited", sector: "Technology & Communication", price: 118.7, volume: 640_000 },
+    { symbol: "AIRLINK", name: "Air Link Communication Limited", sector: "Technology & Communication", price: 78.5, volume: 1_850_000 },
+    { symbol: "TELE", name: "Telecard Limited", sector: "Technology & Communication", price: 12.4, volume: 1_300_000 },
+    { symbol: "WTL", name: "WorldCall Telecom Limited", sector: "Technology & Communication", price: 1.42, volume: 9_500_000 },
+    // Engineering
+    { symbol: "PAEL", name: "Pak Elektron Limited", sector: "Engineering", price: 28.6, volume: 2_200_000 },
+    { symbol: "SIEM", name: "Siemens Pakistan Engineering Company Limited", sector: "Engineering", price: 880.0, volume: 14_000 },
+    // Pharmaceuticals
+    { symbol: "SEARL", name: "The Searle Company Limited", sector: "Pharmaceuticals", price: 68.4, volume: 1_400_000 },
+    { symbol: "GLAXO", name: "GlaxoSmithKline Pakistan Limited", sector: "Pharmaceuticals", price: 185.0, volume: 260_000 },
+    { symbol: "AGP", name: "AGP Limited", sector: "Pharmaceuticals", price: 92.6, volume: 380_000 },
+    { symbol: "HINOON", name: "Highnoon Laboratories Limited", sector: "Pharmaceuticals", price: 720.0, volume: 90_000 },
+    { symbol: "ABOT", name: "Abbott Laboratories Pakistan Limited", sector: "Pharmaceuticals", price: 640.5, volume: 120_000 },
+    { symbol: "FEROZ", name: "Ferozsons Laboratories Limited", sector: "Pharmaceuticals", price: 340.0, volume: 110_000 },
+    // Food & Personal Care
+    { symbol: "NESTLE", name: "Nestlé Pakistan Limited", sector: "Food & Personal Care", price: 7250.0, volume: 12_000 },
+    { symbol: "UPFL", name: "Unilever Pakistan Foods Limited", sector: "Food & Personal Care", price: 21500.0, volume: 2_500 },
+    { symbol: "FCEPL", name: "FrieslandCampina Engro Pakistan Limited", sector: "Food & Personal Care", price: 78.6, volume: 450_000 },
+    { symbol: "COLG", name: "Colgate-Palmolive Pakistan Limited", sector: "Food & Personal Care", price: 1180.0, volume: 25_000 },
+    // Tobacco
+    { symbol: "PAKT", name: "Pakistan Tobacco Company Limited", sector: "Tobacco", price: 1250.0, volume: 18_000 },
+    // Chemicals
+    { symbol: "ICI", name: "ICI Pakistan Limited", sector: "Chemicals", price: 810.0, volume: 120_000 },
+    { symbol: "EPCL", name: "Engro Polymer & Chemicals Limited", sector: "Chemicals", price: 48.5, volume: 1_900_000 },
+    { symbol: "LOTCHEM", name: "Lotte Chemical Pakistan Limited", sector: "Chemicals", price: 22.8, volume: 2_800_000 },
+    // Insurance
+    { symbol: "AICL", name: "Adamjee Insurance Company Limited", sector: "Insurance", price: 48.6, volume: 620_000 },
+    { symbol: "JLICL", name: "Jubilee Life Insurance Company Limited", sector: "Insurance", price: 132.6, volume: 90_000 },
+    { symbol: "EFUG", name: "EFU General Insurance Limited", sector: "Insurance", price: 118.0, volume: 75_000 },
+    // Investment Companies
+    { symbol: "DAWH", name: "Dawood Hercules Corporation Limited", sector: "Investment Companies", price: 162.4, volume: 380_000 },
+    { symbol: "PSX", name: "Pakistan Stock Exchange Limited", sector: "Investment Companies", price: 12.6, volume: 1_200_000 },
+    // Glass & Ceramics
+    { symbol: "GHGL", name: "Ghani Glass Limited", sector: "Glass & Ceramics", price: 42.5, volume: 750_000 },
+    { symbol: "TGL", name: "Tariq Glass Industries Limited", sector: "Glass & Ceramics", price: 92.8, volume: 310_000 },
+    // Paper & Board
+    { symbol: "PKGP", name: "Packages Limited", sector: "Paper & Board", price: 540.0, volume: 85_000 },
+    // Steel & Allied
+    { symbol: "ASTL", name: "Amreli Steels Limited", sector: "Steel & Allied", price: 28.4, volume: 900_000 },
+    { symbol: "ISL", name: "International Steels Limited", sector: "Steel & Allied", price: 62.6, volume: 620_000 },
+  ] satisfies CompactSeedStock[]
+).map(expandSeedStock);
+
+const ALL_SEED_STOCKS: SeedStockInput[] = [
+  ...SEED_STOCKS,
+  ...ADDITIONAL_SEED_STOCKS,
+];
+
 /**
  * Generates 30 deterministic daily simulated OHLC candles anchored to the stock's currentPrice.
  */
@@ -272,7 +420,7 @@ async function main() {
     ).map((row) => row.symbol)
   );
 
-  for (const item of SEED_STOCKS) {
+  for (const item of ALL_SEED_STOCKS) {
     const stock = await prisma.stock.upsert({
       where: { symbol: item.symbol },
       update: {

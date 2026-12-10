@@ -63,6 +63,9 @@ npm run dev            # http://localhost:3000
 
 Standard trader accounts can be registered directly at `/register` and automatically receive Rs. 1,000,000.00 in virtual PKR.
 
+### Seeded Market Universe
+`npx prisma db seed` loads **80 simulated PSX equities across 21 sectors** — banks, oil & gas, refinery, cement, fertilizer, power, textiles, automobiles, technology, pharmaceuticals, food, insurance, steel, and more. Seeding is non-destructive: re-running it adds any missing symbols without overwriting live simulated prices, volumes, or candles.
+
 ---
 
 ## Docker Compose Deployment
