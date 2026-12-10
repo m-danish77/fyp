@@ -35,6 +35,7 @@ interface AuthContextValue {
   token: string | null;
   isLoading: boolean;
   login: (payload: LoginPayload) => Promise<void>;
+  loginWithGoogle: (credential: string) => Promise<void>;
   register: (payload: RegisterPayload) => Promise<void>;
   logout: () => void;
   refreshProfile: () => Promise<void>;
@@ -121,6 +122,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applyAuth]
   );
 
+  const loginWithGoogle = useCallback(
+    async (credential: string) => {
+      const res = await apiFetch<AuthResponse>("/api/auth/google", {
+        method: "POST",
+        body: JSON.stringify({ credential }),
+      });
+      applyAuth(res);
+    },
+    [applyAuth]
+  );
+
   const logout = useCallback(() => {
     clearSession();
   }, [clearSession]);
@@ -152,6 +164,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         token,
         isLoading,
         login,
+        loginWithGoogle,
         register,
         logout,
         refreshProfile,

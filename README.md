@@ -66,6 +66,24 @@ Standard trader accounts can be registered directly at `/register` and automatic
 ### Seeded Market Universe
 `npx prisma db seed` loads **80 simulated PSX equities across 21 sectors** — banks, oil & gas, refinery, cement, fertilizer, power, textiles, automobiles, technology, pharmaceuticals, food, insurance, steel, and more. Seeding is non-destructive: re-running it adds any missing symbols without overwriting live simulated prices, volumes, or candles.
 
+### Google Sign-In (Optional)
+The login and registration pages include a **Continue with Google** button. It needs a Google OAuth **Web client ID** (no client secret is required):
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), configure an OAuth consent screen (External) and add your test users if the app is still in testing mode.
+2. Create **Credentials → OAuth client ID → Web application**.
+3. Add `http://localhost:3000` under **Authorized JavaScript origins** (add your production origin too when deploying).
+4. Put the same client ID in both env files:
+   ```bash
+   # backend/.env
+   GOOGLE_CLIENT_ID="1234567890-abc.apps.googleusercontent.com"
+
+   # frontend/.env.local
+   NEXT_PUBLIC_GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
+   ```
+5. Restart the backend and frontend.
+
+The backend verifies the Google ID token, links the account by verified email if it already exists, and gives first-time Google users the same Rs. 1,000,000 virtual wallet. Until the client ID is configured, the button is still visible and shows a setup notice when clicked.
+
 ---
 
 ## Docker Compose Deployment
@@ -113,7 +131,7 @@ npm run build
 | Domain | Endpoints |
 |---|---|
 | Health & Overview | `GET /api/health`, `GET /api/market/preview` |
-| Auth & Profile | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PATCH /api/users/profile`, `POST /api/auth/change-password` |
+| Auth & Profile | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/google`, `GET /api/auth/me`, `PATCH /api/users/profile`, `POST /api/auth/change-password` |
 | Virtual Wallet | `GET /api/wallet`, `POST /api/wallet/deposit`, `POST /api/wallet/withdraw`, `GET /api/wallet/transactions` |
 | Stocks & Order Book | `GET /api/stocks`, `GET /api/stocks/:symbol`, `GET /api/stocks/:symbol/history`, `GET /api/stocks/:symbol/order-book` |
 | Watchlist | `GET /api/watchlist`, `POST /api/watchlist`, `DELETE /api/watchlist/:symbol` |

@@ -1,8 +1,10 @@
 import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
 import { Prisma, TransactionType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { AppError } from "../utils/errors";
 import { signAccessToken } from "../utils/jwt";
+import type { GoogleProfile } from "./googleAuthService";
 
 export const STARTING_VIRTUAL_BALANCE = new Prisma.Decimal("1000000.00");
 const BCRYPT_SALT_ROUNDS = 10;
@@ -55,30 +57,24 @@ function formatSafeUser(user: {
 }
 
 /**
- * Creates a new trader account along with a Rs. 1,000,000 virtual wallet and
- * initial ledger credit transaction inside a single atomic database transaction.
+ * Creates a trader row, wallet, and initial ledger credit atomically. Shared by
+ * password registration and first-time Google sign-in.
  */
-export async function registerUser(input: RegisterInput) {
-  const normalizedEmail = input.email.trim().toLowerCase();
-
-  const existing = await prisma.user.findUnique({
-    where: { email: normalizedEmail },
-    select: { id: true },
-  });
-
-  if (existing) {
-    throw new AppError("An account with this email already exists.", 409);
-  }
-
-  const passwordHash = await bcrypt.hash(input.password, BCRYPT_SALT_ROUNDS);
-
-  const created = await prisma.$transaction(async (tx) => {
+async function createTraderAccount(input: {
+  email: string;
+  passwordHash: string;
+  fullName: string;
+  phone?: string | null;
+  googleId?: string;
+}) {
+  return prisma.$transaction(async (tx) => {
     const user = await tx.user.create({
       data: {
-        email: normalizedEmail,
-        passwordHash,
-        fullName: input.fullName.trim(),
+        email: input.email,
+        passwordHash: input.passwordHash,
+        fullName: input.fullName,
         phone: input.phone?.trim() || null,
+        ...(input.googleId ? { googleId: input.googleId } : {}),
       },
     });
 
@@ -103,6 +99,31 @@ export async function registerUser(input: RegisterInput) {
     });
 
     return { ...user, account };
+  });
+}
+
+/**
+ * Creates a new trader account along with a Rs. 1,000,000 virtual wallet and
+ * initial ledger credit transaction inside a single atomic database transaction.
+ */
+export async function registerUser(input: RegisterInput) {
+  const normalizedEmail = input.email.trim().toLowerCase();
+
+  const existing = await prisma.user.findUnique({
+    where: { email: normalizedEmail },
+    select: { id: true },
+  });
+
+  if (existing) {
+    throw new AppError("An account with this email already exists.", 409);
+  }
+
+  const passwordHash = await bcrypt.hash(input.password, BCRYPT_SALT_ROUNDS);
+  const created = await createTraderAccount({
+    email: normalizedEmail,
+    passwordHash,
+    fullName: input.fullName.trim(),
+    phone: input.phone,
   });
 
   const token = signAccessToken({
@@ -143,6 +164,93 @@ export async function loginUser(input: LoginInput) {
   const passwordValid = await bcrypt.compare(input.password, user.passwordHash);
   if (!passwordValid) {
     throw new AppError("Invalid email or password.", 401);
+  }
+
+  const token = signAccessToken({
+    sub: user.id,
+    email: user.email,
+    role: user.role,
+  });
+
+  return {
+    token,
+    ...formatSafeUser(user),
+  };
+}
+
+/**
+ * Signs in with a verified Google profile. Existing password accounts are
+ * linked by email after Google confirms ownership; first-time users get the
+ * same virtual wallet as normal registrations.
+ */
+export async function loginWithGoogle(profile: GoogleProfile) {
+  if (!profile.emailVerified) {
+    throw new AppError(
+      "Please verify the email address on your Google account before signing in.",
+      400
+    );
+  }
+
+  const normalizedEmail = profile.email.trim().toLowerCase();
+
+  let user = await prisma.user.findUnique({
+    where: { googleId: profile.googleId },
+    include: {
+      account: {
+        select: { id: true, balance: true, currency: true },
+      },
+    },
+  });
+
+  if (!user) {
+    const emailUser = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      include: {
+        account: {
+          select: { id: true, balance: true, currency: true },
+        },
+      },
+    });
+
+    if (emailUser) {
+      if (emailUser.googleId && emailUser.googleId !== profile.googleId) {
+        throw new AppError(
+          "This email is already linked to a different Google account.",
+          409
+        );
+      }
+
+      user = await prisma.user.update({
+        where: { id: emailUser.id },
+        data: { googleId: profile.googleId },
+        include: {
+          account: {
+            select: { id: true, balance: true, currency: true },
+          },
+        },
+      });
+    } else {
+      // Google-only accounts still need a password hash column value. Store a
+      // random, unguessable hash so password login cannot be used for them.
+      const passwordHash = await bcrypt.hash(
+        `google:${profile.googleId}:${randomUUID()}`,
+        BCRYPT_SALT_ROUNDS
+      );
+
+      user = await createTraderAccount({
+        email: normalizedEmail,
+        passwordHash,
+        fullName: profile.fullName,
+        googleId: profile.googleId,
+      });
+    }
+  }
+
+  if (!user.isActive) {
+    throw new AppError(
+      "This account has been deactivated by an administrator.",
+      403
+    );
   }
 
   const token = signAccessToken({

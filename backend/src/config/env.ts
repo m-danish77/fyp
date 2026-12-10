@@ -27,4 +27,5 @@ export const env = {
     Number(process.env.MARKET_TICK_INTERVAL_MS ?? 3000) || 3000
   ),
   disableMarketSimulator: process.env.DISABLE_MARKET_SIMULATOR === "true",
+  googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || null,
 };

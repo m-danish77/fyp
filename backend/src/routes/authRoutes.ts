@@ -3,10 +3,12 @@ import { z } from "zod";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
 import { createRateLimiter } from "../middleware/rateLimit";
 import { passwordSchema } from "../utils/passwordPolicy";
+import { verifyGoogleCredential } from "../services/googleAuthService";
 import {
   changeUserPassword,
   getUserProfile,
   loginUser,
+  loginWithGoogle,
   registerUser,
   updateUserProfile,
 } from "../services/authService";
@@ -21,6 +23,10 @@ const registerSchema = z.object({
 const loginSchema = z.object({
   email: z.string().trim().email("Please provide a valid email address"),
   password: passwordSchema,
+});
+
+const googleLoginSchema = z.object({
+  credential: z.string().min(1, "Google credential is required"),
 });
 
 const updateProfileSchema = z.object({
@@ -56,6 +62,17 @@ authRouter.post("/login", authRateLimit, async (req, res: Response, next: NextFu
   try {
     const parsed = loginSchema.parse(req.body);
     const result = await loginUser(parsed);
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.post("/google", authRateLimit, async (req, res: Response, next: NextFunction) => {
+  try {
+    const parsed = googleLoginSchema.parse(req.body);
+    const profile = await verifyGoogleCredential(parsed.credential);
+    const result = await loginWithGoogle(profile);
     res.json(result);
   } catch (error) {
     next(error);
