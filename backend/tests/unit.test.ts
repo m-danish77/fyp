@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { OrderSide, OrderType, Prisma, Stock, UserRole } from "@prisma/client";
+import { formatStockQuote } from "../src/services/marketData";
+import { buildSimulatedIndices } from "../src/services/marketSimulator";
+import { isOrderImmediatelyExecutable } from "../src/services/tradingEngine";
+import { AppError } from "../src/utils/errors";
+import { signAccessToken, verifyAccessToken } from "../src/utils/jwt";
+
+describe("Trading Engine Unit Tests", () => {
+  it("always executes MARKET orders immediately regardless of side", () => {
+    assert.equal(
+      isOrderImmediatelyExecutable(OrderType.MARKET, OrderSide.BUY, 238.4, null),
+      true
+    );
+    assert.equal(
+      isOrderImmediatelyExecutable(OrderType.MARKET, OrderSide.SELL, 238.4, null),
+      true
+    );
+  });
+
+  it("evaluates LIMIT BUY executability against current market price", () => {
+    assert.equal(
+      isOrderImmediatelyExecutable(OrderType.LIMIT, OrderSide.BUY, 240.0, 240.0),
+      true
+    );
+    assert.equal(
+      isOrderImmediatelyExecutable(OrderType.LIMIT, OrderSide.BUY, 240.0, 245.0),
+      true
+    );
+    assert.equal(
+      isOrderImmediatelyExecutable(OrderType.LIMIT, OrderSide.BUY, 240.0, 239.99),
+      false
+    );
+    assert.equal(
+      isOrderImmediatelyExecutable(OrderType.LIMIT, OrderSide.BUY, 240.0, null),
+      false
+    );
+  });
+
+  it("evaluates LIMIT SELL executability against current market price", () => {
+    assert.equal(
+      isOrderImmediatelyExecutable(OrderType.LIMIT, OrderSide.SELL, 240.0, 240.0),
+      true
+    );
+    assert.equal(
+      isOrderImmediatelyExecutable(OrderType.LIMIT, OrderSide.SELL, 240.0, 235.0),
+      true
+    );
+    assert.equal(
+      isOrderImmediatelyExecutable(OrderType.LIMIT, OrderSide.SELL, 240.0, 240.01),
+      false
+    );
+  });
+});
+
+describe("Market Data & Simulator Helpers", () => {
+  it("formats Stock Decimal rows into accurate MarketQuote DTOs", () => {
+    const fakeStock: Stock = {
+      id: "stk_1",
+      symbol: "OGDC",
+      name: "Oil & Gas Development Co. Ltd.",
+      sector: "Oil & Gas Exploration",
+      currentPrice: new Prisma.Decimal("242.50"),
+      previousClose: new Prisma.Decimal("238.00"),
+      openPrice: new Prisma.Decimal("239.00"),
+      highPrice: new Prisma.Decimal("243.00"),
+      lowPrice: new Prisma.Decimal("237.50"),
+      volume: 1250000n,
+      isActive: true,
+      isSimulated: true,
+      createdAt: new Date("2026-12-10T00:00:00.000Z"),
+      updatedAt: new Date("2026-12-10T00:00:00.000Z"),
+    };
+
+    const quote = formatStockQuote(fakeStock);
+    assert.equal(quote.symbol, "OGDC");
+    assert.equal(quote.price, 242.5);
+    assert.equal(quote.change, 4.5);
+    assert.equal(quote.changePercent, 1.89);
+    assert.equal(quote.volume, 1250000);
+  });
+
+  it("builds simulated KSE indices without NaN even on empty or active quotes", () => {
+    const emptyIndices = buildSimulatedIndices([]);
+    assert.equal(emptyIndices.length, 2);
+    assert.equal(emptyIndices[0]?.isSimulated, true);
+
+    const activeIndices = buildSimulatedIndices([
+      {
+        id: "1",
+        symbol: "OGDC",
+        name: "OGDC",
+        sector: "Energy",
+        price: 210,
+        previousClose: 200,
+        open: 200,
+        high: 212,
+        low: 199,
+        change: 10,
+        changePercent: 5,
+        volume: 1000,
+        isActive: true,
+        isSimulated: true,
+        updatedAt: new Date().toISOString(),
+      },
+    ]);
+    assert.equal(activeIndices.length, 2);
+    assert.equal(activeIndices[0]?.changePercent, 5);
+    assert.ok(Number.isFinite(activeIndices[0]?.value ?? NaN));
+  });
+});
+
+describe("Auth JWT & Error Utilities", () => {
+  it("signs and verifies JWT tokens and rejects tampered tokens", () => {
+    const token = signAccessToken({
+      sub: "user_123",
+      email: "trader@example.com",
+      role: UserRole.TRADER,
+    });
+
+    const decoded = verifyAccessToken(token);
+    assert.equal(decoded.sub, "user_123");
+    assert.equal(decoded.email, "trader@example.com");
+    assert.equal(decoded.role, UserRole.TRADER);
+
+    assert.throws(() => verifyAccessToken(`${token}tampered`));
+  });
+
+  it("creates AppError with statusCode", () => {
+    const err = new AppError("Insufficient buying power", 400);
+    assert.equal(err.statusCode, 400);
+    assert.equal(err.message, "Insufficient buying power");
+    assert.ok(err instanceof Error);
+  });
+});

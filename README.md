@@ -1,0 +1,114 @@
+# KitePK — Pakistani Stock Trading Simulator (Zerodha-Inspired FYP)
+
+An academic full-stack stock trading and portfolio management simulator modeled after the Pakistan Stock Exchange (PSX) and inspired by Zerodha Kite.
+
+> **Academic Simulation Disclaimer:** This platform is an academic Final Year Project (FYP). It is **not** a real-money brokerage, **not** connected to PSX/NCCPL/CDC production systems, and does **not** redistribute live PSX market feeds. All accounts start with **Rs. 1,000,000.00** in virtual PKR, and all stock quotes/ticks are simulated.
+
+---
+
+## Core Features
+
+- **Authentication & Virtual Accounts:** JWT authentication, bcrypt password hashing, user profile management, and automatic creation of a Rs. 1,000,000.00 virtual PKR wallet on signup.
+- **Virtual Wallet & Ledger:** Atomic virtual deposits/withdrawals with PostgreSQL `SELECT ... FOR UPDATE` row-level locking and full audit ledger (`INITIAL_CREDIT`, `DEPOSIT`, `WITHDRAWAL`, `BUY_DEBIT`, `SELL_CREDIT`).
+- **PSX-Inspired Market Data & Watchlists:** Searchable/filterable Pakistani equity catalog (`OGDC`, `PPL`, `HBL`, `MCB`, `FFC`, `LUCK`, `HUBC`, `ENGRO`, `SYS`, `TRG`), interactive `1D` / `1W` / `1M` OHLC charts, personal watchlists, and a simplified 6-level Bid/Ask **Order Book / Market Depth** view.
+- **Trading & Matching Engine:** Supports `MARKET` and `LIMIT` `BUY`/`SELL` orders with buying-power reservation, unblocked-share checks, atomic trade execution inside database transactions, weighted-average cost basis updates, and automatic resting `LIMIT` order matching when simulated prices move.
+- **Portfolio & P&L Analytics:** Real-time calculation of invested value, current holdings value, unrealized P&L (`Rs.` & `%`), realized P&L across the trade ledger, day change, and total account equity.
+- **Real-Time WebSockets & Redis:** Simulated market tick generator (`±0.45%` per tick, `±7.5%` circuit-breaker band), Redis quote caching + Pub/Sub fan-out, and WebSocket streams (`/ws`) for live ticks, order updates, and portfolio refreshes without page reload.
+- **Role-Based Admin Dashboard (`/admin`):** Manage simulated market open/closed status, trigger manual simulation ticks, add/edit/enable/disable stock instruments (with Redis cache invalidation), manage users (`TRADER` / `ADMIN`, suspend/activate), monitor/cancel orders, and audit trades & wallet transactions.
+
+---
+
+## Architecture
+
+```text
+Next.js Frontend (App Router, Tailwind CSS, WebSocket Client)
+        │  REST (HTTP) + WebSockets (/ws)
+        ▼
+Express.js Backend (TypeScript, Zod, JWT RBAC, Trading Engine, Market Simulator)
+        ├──► PostgreSQL 16 (Prisma ORM, Decimal math, FOR UPDATE locks)
+        └──► Redis / Memurai (Quote caching + Pub/Sub real-time fan-out)
+```
+
+---
+
+## Local Development Setup (Without Docker)
+
+### Prerequisites
+- Node.js `20+` (verified on `v26.13.1`)
+- PostgreSQL `16` running on `localhost:5432` (database `psx_simulator`)
+- Redis `7+` or Memurai running on `localhost:6379`
+
+### 1. Backend
+```bash
+cd backend
+cp .env.example .env   # adjust DATABASE_URL / REDIS_URL / JWT_SECRET if needed
+npm install
+npx prisma migrate dev
+npx prisma db seed
+npm run dev            # http://localhost:4000 (API + ws://localhost:4000/ws)
+```
+
+### 2. Frontend
+```bash
+cd frontend
+cp .env.example .env.local
+npm install
+npm run dev            # http://localhost:3000
+```
+
+### Seeded Academic Demo Admin Account
+- **Email:** `admin@kitepk.sim`
+- **Password:** `Admin@123456`
+- **Role:** `ADMIN` (can access `/admin` as well as trade with a Rs. 1,000,000 virtual wallet)
+
+Standard trader accounts can be registered directly at `/register` and automatically receive Rs. 1,000,000.00 in virtual PKR.
+
+---
+
+## Docker Compose Deployment
+
+A full-stack `docker-compose.yml` is provided at the repository root (orchestrating `postgres`, `redis`, `backend`, and `frontend`):
+
+```bash
+docker compose up --build
+```
+
+- Frontend: `http://localhost:3000`
+- Backend API: `http://localhost:4000/api/health`
+- WebSocket: `ws://localhost:4000/ws`
+
+---
+
+## Automated Verification
+
+Run the backend unit and live PostgreSQL/Redis/WebSocket integration tests:
+
+```bash
+cd backend
+npm run typecheck
+npm run build
+npm run test:all
+```
+
+Run frontend lint and production build:
+
+```bash
+cd frontend
+npm run lint
+npm run build
+```
+
+---
+
+## Key API Endpoints
+
+| Domain | Endpoints |
+|---|---|
+| Health & Overview | `GET /api/health`, `GET /api/market/preview` |
+| Auth & Profile | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PATCH /api/users/profile`, `POST /api/auth/change-password` |
+| Virtual Wallet | `GET /api/wallet`, `POST /api/wallet/deposit`, `POST /api/wallet/withdraw`, `GET /api/wallet/transactions` |
+| Stocks & Order Book | `GET /api/stocks`, `GET /api/stocks/:symbol`, `GET /api/stocks/:symbol/history`, `GET /api/stocks/:symbol/order-book` |
+| Watchlist | `GET /api/watchlist`, `POST /api/watchlist`, `DELETE /api/watchlist/:symbol` |
+| Orders & Trades | `GET /api/orders`, `GET /api/orders/availability/:symbol`, `POST /api/orders`, `DELETE /api/orders/:id`, `GET /api/trades` |
+| Portfolio | `GET /api/portfolio/summary`, `GET /api/portfolio/holdings` |
+| Admin (`ADMIN` only) | `GET /api/admin/overview`, `GET/PATCH /api/admin/users`, `GET/POST/PATCH /api/admin/stocks`, `GET/PATCH /api/admin/market-status`, `POST /api/admin/market-tick`, `GET /api/admin/orders`, `POST /api/admin/orders/:id/cancel`, `GET /api/admin/trades`, `GET /api/admin/transactions` |

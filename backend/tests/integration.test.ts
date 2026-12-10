@@ -1,0 +1,485 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, before, describe, it } from "node:test";
+import { WebSocket } from "ws";
+import { createApp } from "../src/app";
+import { prisma } from "../src/lib/prisma";
+import { closeRedis, initRedis } from "../src/lib/redis";
+import { runMarketSimulationTick } from "../src/services/marketSimulator";
+import { realtimeBus } from "../src/services/realtimeEvents";
+import { attachWebSocketServer } from "../src/ws/wsServer";
+
+let httpServer: http.Server;
+let wsServer: ReturnType<typeof attachWebSocketServer>;
+let baseUrl = "";
+let wsUrl = "";
+
+const createdUserIds: string[] = [];
+const createdStockIds: string[] = [];
+
+async function apiJson<T = unknown>(
+  path: string,
+  options: RequestInit & { token?: string } = {}
+): Promise<{ status: number; data: T }> {
+  const { token, headers, ...rest } = options;
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...rest,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+  });
+  const data = (await res.json().catch(() => ({}))) as T;
+  return { status: res.status, data };
+}
+
+describe("PSX Simulator Backend Integration Suite", () => {
+  before(async () => {
+    const redisReady = await initRedis();
+    if (redisReady) {
+      await realtimeBus.enableRedisPubSub();
+    }
+    const app = createApp();
+    httpServer = http.createServer(app);
+    wsServer = attachWebSocketServer(httpServer);
+
+    await new Promise<void>((resolve) => {
+      httpServer.listen(0, "127.0.0.1", () => resolve());
+    });
+
+    const address = httpServer.address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${address.port}`;
+    wsUrl = `ws://127.0.0.1:${address.port}/ws`;
+  });
+
+  after(async () => {
+    await prisma.marketSetting.upsert({
+      where: { id: 1 },
+      update: { isMarketOpen: true },
+      create: { id: 1, isMarketOpen: true, mode: "SIMULATION" },
+    });
+
+    if (createdStockIds.length > 0) {
+      await prisma.stock.deleteMany({
+        where: { id: { in: createdStockIds } },
+      });
+    }
+
+    if (createdUserIds.length > 0) {
+      await prisma.user.deleteMany({
+        where: { id: { in: createdUserIds } },
+      });
+    }
+
+    await realtimeBus.disableRedisPubSub();
+    await wsServer.close();
+    await closeRedis();
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    await prisma.$disconnect();
+  });
+
+  it("serves health check, auth, wallet concurrency, order book, trading, portfolio P&L, admin RBAC, and WebSocket ticks", async () => {
+    const runId = Date.now();
+    const traderAEmail = `test_a_${runId}@psxsim.local`;
+    const traderBEmail = `test_b_${runId}@psxsim.local`;
+    const testSymbol = `TS${String(runId).slice(-4)}`;
+
+    // 1. Health check
+    const health = await apiJson<{ status: string; database: string }>("/api/health");
+    assert.equal(health.status, 200);
+    assert.equal(health.data.status, "ok");
+    assert.equal(health.data.database, "connected");
+
+    // 2. Auth guards & Registration
+    const unauthMe = await apiJson("/api/auth/me");
+    assert.equal(unauthMe.status, 401);
+
+    const regA = await apiJson<{
+      token: string;
+      user: { id: string; role: string };
+      account: { balance: number };
+    }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        fullName: "Test Trader A",
+        email: traderAEmail,
+        password: "Password123!",
+      }),
+    });
+    assert.equal(regA.status, 201);
+    assert.equal(regA.data.user.role, "TRADER");
+    assert.equal(regA.data.account.balance, 1000000);
+    createdUserIds.push(regA.data.user.id);
+    const tokenA = regA.data.token;
+
+    const dupReg = await apiJson("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        fullName: "Dup",
+        email: traderAEmail,
+        password: "Password123!",
+      }),
+    });
+    assert.equal(dupReg.status, 409);
+
+    // 3. Virtual Wallet & Concurrent Overdraft Protection
+    const dep = await apiJson<{ account: { balance: number } }>(
+      "/api/wallet/deposit",
+      {
+        method: "POST",
+        token: tokenA,
+        body: JSON.stringify({ amount: 50000 }),
+      }
+    );
+    assert.equal(dep.status, 201);
+    assert.equal(dep.data.account.balance, 1050000);
+
+    const overdraft = await apiJson("/api/wallet/withdraw", {
+      method: "POST",
+      token: tokenA,
+      body: JSON.stringify({ amount: 2000000 }),
+    });
+    assert.equal(overdraft.status, 400);
+
+    const [w1, w2] = await Promise.all([
+      apiJson("/api/wallet/withdraw", {
+        method: "POST",
+        token: tokenA,
+        body: JSON.stringify({ amount: 700000 }),
+      }),
+      apiJson("/api/wallet/withdraw", {
+        method: "POST",
+        token: tokenA,
+        body: JSON.stringify({ amount: 700000 }),
+      }),
+    ]);
+    const withdrawStatuses = [w1.status, w2.status].sort();
+    assert.deepEqual(withdrawStatuses, [201, 400]);
+
+    // 4. Register Trader B for clean Trading + Portfolio math verification
+    const regB = await apiJson<{
+      token: string;
+      user: { id: string };
+      account: { balance: number };
+    }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        fullName: "Test Trader B",
+        email: traderBEmail,
+        password: "Password123!",
+      }),
+    });
+    assert.equal(regB.status, 201);
+    createdUserIds.push(regB.data.user.id);
+    const tokenB = regB.data.token;
+
+    // 5. Ensure seeded OGDC & Order Book work
+    const ogdcRes = await apiJson<{ stock: { symbol: string; price: number } }>(
+      "/api/stocks/OGDC"
+    );
+    assert.equal(ogdcRes.status, 200);
+    const ogdcPrice = ogdcRes.data.stock.price;
+
+    // Place a resting LIMIT BUY well below market so it sits in the Order Book
+    const lowLimitPrice = Math.max(1, Number((ogdcPrice * 0.5).toFixed(2)));
+    const limitOrderRes = await apiJson<{ order: { id: string; status: string } }>(
+      "/api/orders",
+      {
+        method: "POST",
+        token: tokenB,
+        body: JSON.stringify({
+          symbol: "OGDC",
+          side: "BUY",
+          orderType: "LIMIT",
+          quantity: 25,
+          limitPrice: lowLimitPrice,
+        }),
+      }
+    );
+    assert.equal(limitOrderRes.status, 201);
+    assert.equal(limitOrderRes.data.order.status, "OPEN");
+
+    const bookRes = await apiJson<{
+      bids: Array<{ price: number; userOrdersCount: number }>;
+      asks: Array<{ price: number }>;
+      openLimitOrderCount: number;
+    }>("/api/stocks/OGDC/order-book");
+    assert.equal(bookRes.status, 200);
+    assert.ok(bookRes.data.bids.length >= 5);
+    assert.ok(bookRes.data.asks.length >= 5);
+    assert.ok(bookRes.data.openLimitOrderCount >= 1);
+
+    const cancelRes = await apiJson(`/api/orders/${limitOrderRes.data.order.id}`, {
+      method: "DELETE",
+      token: tokenB,
+    });
+    assert.equal(cancelRes.status, 200);
+
+    // 6. Trading & Portfolio Calculations on a controlled Admin-created stock
+    const adminLogin = await apiJson<{ token: string; user: { role: string } }>(
+      "/api/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          email: process.env.SEED_ADMIN_EMAIL ?? "admin@kitepk.sim",
+          password: process.env.SEED_ADMIN_PASSWORD ?? "Admin@123456",
+        }),
+      }
+    );
+    assert.equal(adminLogin.status, 200);
+    assert.equal(adminLogin.data.user.role, "ADMIN");
+    const adminToken = adminLogin.data.token;
+
+    // Non-admin RBAC enforcement
+    const traderAdminCheck = await apiJson("/api/admin/overview", {
+      token: tokenB,
+    });
+    assert.equal(traderAdminCheck.status, 403);
+
+    // Admin creates isolated test stock
+    const createStockRes = await apiJson<{
+      stock: { id: string; symbol: string; price: number };
+    }>("/api/admin/stocks", {
+      method: "POST",
+      token: adminToken,
+      body: JSON.stringify({
+        symbol: testSymbol,
+        name: "Test Simulation Corp",
+        sector: "Technology & Communication",
+        currentPrice: 100.0,
+        previousClose: 100.0,
+      }),
+    });
+    assert.equal(createStockRes.status, 201);
+    const testStockId = createStockRes.data.stock.id;
+    createdStockIds.push(testStockId);
+
+    // Trader B buys 100 shares @ 100.00 -> cash 990,000
+    const buy1 = await apiJson<{
+      order: { status: string };
+      trade: { price: number; totalAmount: number };
+    }>("/api/orders", {
+      method: "POST",
+      token: tokenB,
+      body: JSON.stringify({
+        symbol: testSymbol,
+        side: "BUY",
+        orderType: "MARKET",
+        quantity: 100,
+      }),
+    });
+    assert.equal(buy1.status, 201);
+    assert.equal(buy1.data.order.status, "FILLED");
+    assert.equal(buy1.data.trade.totalAmount, 10000);
+
+    // Admin moves price to 120.00 -> avg price 100, unrealized P&L +2,000
+    const priceMove = await apiJson<{ stock: { price: number } }>(
+      `/api/admin/stocks/${testStockId}`,
+      {
+        method: "PATCH",
+        token: adminToken,
+        body: JSON.stringify({ currentPrice: 120.0 }),
+      }
+    );
+    assert.equal(priceMove.status, 200);
+
+    // Trader B buys 100 more shares @ 120.00 -> avg price = 110.00, 200 shares, cash = 978,000
+    const buy2 = await apiJson("/api/orders", {
+      method: "POST",
+      token: tokenB,
+      body: JSON.stringify({
+        symbol: testSymbol,
+        side: "BUY",
+        orderType: "MARKET",
+        quantity: 100,
+      }),
+    });
+    assert.equal(buy2.status, 201);
+
+    // Trader B sells 50 shares @ 120.00 -> realized P&L = (120 - 110) * 50 = +500
+    // Remaining: 150 shares @ avg 110 (invested 16,500, value 18,000, unrealized +1,500), cash 984,000
+    const sell1 = await apiJson("/api/orders", {
+      method: "POST",
+      token: tokenB,
+      body: JSON.stringify({
+        symbol: testSymbol,
+        side: "SELL",
+        orderType: "MARKET",
+        quantity: 50,
+      }),
+    });
+    assert.equal(sell1.status, 201);
+
+    // Oversell blocked
+    const oversell = await apiJson("/api/orders", {
+      method: "POST",
+      token: tokenB,
+      body: JSON.stringify({
+        symbol: testSymbol,
+        side: "SELL",
+        orderType: "MARKET",
+        quantity: 500,
+      }),
+    });
+    assert.equal(oversell.status, 400);
+
+    const portfolio = await apiJson<{
+      summary: {
+        cashBalance: number;
+        totalInvested: number;
+        totalHoldingsValue: number;
+        totalUnrealizedPnl: number;
+        totalRealizedPnl: number;
+        totalEquity: number;
+      };
+      holdings: Array<{ symbol: string; quantity: number; averagePrice: number }>;
+    }>("/api/portfolio/summary", { token: tokenB });
+    assert.equal(portfolio.status, 200);
+    assert.equal(portfolio.data.summary.cashBalance, 984000);
+    assert.equal(portfolio.data.summary.totalInvested, 16500);
+    assert.equal(portfolio.data.summary.totalHoldingsValue, 18000);
+    assert.equal(portfolio.data.summary.totalUnrealizedPnl, 1500);
+    assert.equal(portfolio.data.summary.totalRealizedPnl, 500);
+    assert.equal(portfolio.data.summary.totalEquity, 1002000);
+    assert.equal(portfolio.data.holdings[0]?.quantity, 150);
+    assert.equal(portfolio.data.holdings[0]?.averagePrice, 110);
+
+    // 7. Admin Market Close / Open Guard & Resting Limit Order Auto-Match
+    const restBuy = await apiJson<{ order: { id: string; status: string } }>(
+      "/api/orders",
+      {
+        method: "POST",
+        token: tokenB,
+        body: JSON.stringify({
+          symbol: testSymbol,
+          side: "BUY",
+          orderType: "LIMIT",
+          quantity: 10,
+          limitPrice: 115,
+        }),
+      }
+    );
+    assert.equal(restBuy.status, 201);
+    assert.equal(restBuy.data.order.status, "OPEN");
+
+    const closeMkt = await apiJson<{ isMarketOpen: boolean }>(
+      "/api/admin/market-status",
+      {
+        method: "PATCH",
+        token: adminToken,
+        body: JSON.stringify({ isMarketOpen: false }),
+      }
+    );
+    assert.equal(closeMkt.status, 200);
+    assert.equal(closeMkt.data.isMarketOpen, false);
+
+    const closedOrderAttempt = await apiJson("/api/orders", {
+      method: "POST",
+      token: tokenB,
+      body: JSON.stringify({
+        symbol: testSymbol,
+        side: "BUY",
+        orderType: "MARKET",
+        quantity: 5,
+      }),
+    });
+    assert.equal(closedOrderAttempt.status, 400);
+
+    const openMkt = await apiJson<{ isMarketOpen: boolean }>(
+      "/api/admin/market-status",
+      {
+        method: "PATCH",
+        token: adminToken,
+        body: JSON.stringify({ isMarketOpen: true }),
+      }
+    );
+    assert.equal(openMkt.status, 200);
+    assert.equal(openMkt.data.isMarketOpen, true);
+
+    // Move price down to 114 so the resting 115 LIMIT BUY auto-matches
+    const triggerMatch = await apiJson<{ matchedOrdersCount: number }>(
+      `/api/admin/stocks/${testStockId}`,
+      {
+        method: "PATCH",
+        token: adminToken,
+        body: JSON.stringify({ currentPrice: 114.0 }),
+      }
+    );
+    assert.equal(triggerMatch.status, 200);
+    assert.equal(triggerMatch.data.matchedOrdersCount, 1);
+
+    // Admin User Suspend & Self-Demote Guard
+    const suspendA = await apiJson<{ user: { isActive: boolean } }>(
+      `/api/admin/users/${regA.data.user.id}`,
+      {
+        method: "PATCH",
+        token: adminToken,
+        body: JSON.stringify({ isActive: false }),
+      }
+    );
+    assert.equal(suspendA.status, 200);
+    assert.equal(suspendA.data.user.isActive, false);
+
+    const suspendedMe = await apiJson("/api/auth/me", { token: tokenA });
+    assert.equal(suspendedMe.status, 401);
+
+    const reactivateA = await apiJson(
+      `/api/admin/users/${regA.data.user.id}`,
+      {
+        method: "PATCH",
+        token: adminToken,
+        body: JSON.stringify({ isActive: true }),
+      }
+    );
+    assert.equal(reactivateA.status, 200);
+
+    // Admin Orders / Trades / Transactions Audit Endpoints
+    const [adminOverview, adminOrders, adminTrades, adminTxs] = await Promise.all([
+      apiJson("/api/admin/overview", { token: adminToken }),
+      apiJson("/api/admin/orders?limit=5", { token: adminToken }),
+      apiJson("/api/admin/trades?limit=5", { token: adminToken }),
+      apiJson("/api/admin/transactions?limit=5", { token: adminToken }),
+    ]);
+    assert.equal(adminOverview.status, 200);
+    assert.equal(adminOrders.status, 200);
+    assert.equal(adminTrades.status, 200);
+    assert.equal(adminTxs.status, 200);
+
+    // 8. WebSocket Snapshot + Simulated Tick Delivery
+    const wsMessages: Array<{ type: string }> = [];
+    await new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(tokenB)}`);
+      const timeout = setTimeout(() => {
+        ws.close();
+        reject(new Error("Timed out waiting for WebSocket market:ticks"));
+      }, 8000);
+
+      let ticked = false;
+      ws.on("message", (raw) => {
+        const parsed = JSON.parse(String(raw)) as { type: string };
+        wsMessages.push(parsed);
+
+        if (parsed.type === "market:snapshot" && !ticked) {
+          ticked = true;
+          void runMarketSimulationTick();
+        }
+        if (parsed.type === "market:ticks") {
+          clearTimeout(timeout);
+          ws.close();
+          resolve();
+        }
+      });
+
+      ws.on("error", (err) => {
+        clearTimeout(timeout);
+        reject(err);
+      });
+    });
+
+    assert.ok(wsMessages.some((m) => m.type === "auth:ok"));
+    assert.ok(wsMessages.some((m) => m.type === "market:snapshot"));
+    assert.ok(wsMessages.some((m) => m.type === "market:ticks"));
+  });
+});
