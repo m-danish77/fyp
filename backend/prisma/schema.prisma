@@ -1,0 +1,226 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  TRADER
+  ADMIN
+}
+
+enum TransactionType {
+  INITIAL_CREDIT
+  DEPOSIT
+  WITHDRAWAL
+  BUY_DEBIT
+  SELL_CREDIT
+}
+
+enum OrderSide {
+  BUY
+  SELL
+}
+
+enum OrderType {
+  MARKET
+  LIMIT
+}
+
+enum OrderStatus {
+  PENDING
+  OPEN
+  PARTIAL
+  FILLED
+  CANCELLED
+  REJECTED
+}
+
+enum PriceTimeframe {
+  M15
+  H1
+  D1
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  fullName     String   @map("full_name")
+  phone        String?
+  role         UserRole @default(TRADER)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  account      Account?
+  transactions Transaction[]
+  watchlist    WatchlistItem[]
+  orders       Order[]
+  trades       Trade[]
+  holdings     Holding[]
+
+  @@map("users")
+}
+
+model Account {
+  id        String   @id @default(cuid())
+  userId    String   @unique @map("user_id")
+  balance   Decimal  @default(1000000.00) @db.Decimal(18, 2)
+  currency  String   @default("PKR")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@map("accounts")
+}
+
+model Transaction {
+  id            String          @id @default(cuid())
+  accountId     String          @map("account_id")
+  userId        String          @map("user_id")
+  type          TransactionType
+  amount        Decimal         @db.Decimal(18, 2)
+  balanceBefore Decimal         @map("balance_before") @db.Decimal(18, 2)
+  balanceAfter  Decimal         @map("balance_after") @db.Decimal(18, 2)
+  referenceId   String?         @map("reference_id")
+  description   String?
+  createdAt     DateTime        @default(now()) @map("created_at")
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([accountId, createdAt])
+  @@map("transactions")
+}
+
+model Stock {
+  id            String   @id @default(cuid())
+  symbol        String   @unique
+  name          String
+  sector        String
+  currentPrice  Decimal  @map("current_price") @db.Decimal(14, 2)
+  previousClose Decimal  @map("previous_close") @db.Decimal(14, 2)
+  openPrice     Decimal  @map("open_price") @db.Decimal(14, 2)
+  highPrice     Decimal  @map("high_price") @db.Decimal(14, 2)
+  lowPrice      Decimal  @map("low_price") @db.Decimal(14, 2)
+  volume        BigInt   @default(0)
+  isActive      Boolean  @default(true) @map("is_active")
+  isSimulated   Boolean  @default(true) @map("is_simulated")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  priceHistory PriceHistory[]
+  watchlist    WatchlistItem[]
+  orders       Order[]
+  trades       Trade[]
+  holdings     Holding[]
+
+  @@map("stocks")
+}
+
+model PriceHistory {
+  id         String         @id @default(cuid())
+  stockId    String         @map("stock_id")
+  timeframe  PriceTimeframe @default(D1)
+  open       Decimal        @db.Decimal(14, 2)
+  high       Decimal        @db.Decimal(14, 2)
+  low        Decimal        @db.Decimal(14, 2)
+  close      Decimal        @db.Decimal(14, 2)
+  volume     BigInt         @default(0)
+  recordedAt DateTime       @map("recorded_at")
+
+  stock Stock @relation(fields: [stockId], references: [id], onDelete: Cascade)
+
+  @@unique([stockId, timeframe, recordedAt])
+  @@index([stockId, timeframe, recordedAt])
+  @@map("price_history")
+}
+
+model WatchlistItem {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  stockId   String   @map("stock_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stock Stock @relation(fields: [stockId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, stockId])
+  @@map("watchlist_items")
+}
+
+model Order {
+  id               String      @id @default(cuid())
+  userId           String      @map("user_id")
+  stockId          String      @map("stock_id")
+  side             OrderSide
+  orderType        OrderType   @map("order_type")
+  quantity         Int
+  filledQuantity   Int         @default(0) @map("filled_quantity")
+  limitPrice       Decimal?    @map("limit_price") @db.Decimal(14, 2)
+  averageFillPrice Decimal?    @map("average_fill_price") @db.Decimal(14, 4)
+  status           OrderStatus @default(PENDING)
+  rejectionReason  String?     @map("rejection_reason")
+  createdAt        DateTime    @default(now()) @map("created_at")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stock  Stock   @relation(fields: [stockId], references: [id], onDelete: Cascade)
+  trades Trade[]
+
+  @@index([userId, createdAt])
+  @@index([stockId, status])
+  @@map("orders")
+}
+
+model Trade {
+  id          String    @id @default(cuid())
+  orderId     String    @map("order_id")
+  userId      String    @map("user_id")
+  stockId     String    @map("stock_id")
+  side        OrderSide
+  quantity    Int
+  price       Decimal   @db.Decimal(14, 2)
+  totalAmount Decimal   @map("total_amount") @db.Decimal(18, 2)
+  executedAt  DateTime  @default(now()) @map("executed_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stock Stock @relation(fields: [stockId], references: [id], onDelete: Cascade)
+
+  @@index([userId, executedAt])
+  @@index([stockId, executedAt])
+  @@map("trades")
+}
+
+model Holding {
+  id           String   @id @default(cuid())
+  userId       String   @map("user_id")
+  stockId      String   @map("stock_id")
+  quantity     Int      @default(0)
+  averagePrice Decimal  @map("average_price") @db.Decimal(14, 4)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stock Stock @relation(fields: [stockId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, stockId])
+  @@map("holdings")
+}
+
+model MarketSetting {
+  id           Int      @id @default(1)
+  isMarketOpen Boolean  @default(true) @map("is_market_open")
+  mode         String   @default("SIMULATION")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("market_settings")
+}
