@@ -312,6 +312,11 @@ export async function runMarketSimulationTick(): Promise<{
 
 export function startMarketSimulator(intervalMs: number = env.marketTickIntervalMs) {
   if (env.disableMarketSimulator || intervalHandle) {
+    if (env.disableMarketSimulator) {
+      console.log(
+        "[PSX Market Simulator] Disabled via DISABLE_MARKET_SIMULATOR"
+      );
+    }
     return;
   }
 

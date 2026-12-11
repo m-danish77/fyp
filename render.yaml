@@ -1,0 +1,32 @@
+# Render Blueprint for the backend only.
+# The frontend is deployed separately on Vercel.
+# No secrets are stored here; sync: false makes Render prompt for the value.
+services:
+  - type: web
+    name: psx-simulator-backend
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeployTrigger: "off"
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FRONTEND_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: DISABLE_REDIS
+        value: "true"
+      - key: DISABLE_MARKET_SIMULATOR
+        value: "false"
+      - key: MARKET_TICK_INTERVAL_MS
+        value: "15000"

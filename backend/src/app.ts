@@ -23,6 +23,10 @@ export function createApp() {
   const app = express();
   app.disable("x-powered-by");
 
+  // Render terminates TLS and forwards a single proxy hop. Trust only that hop
+  // so req.ip and protocol come from the forwarded request, not a spoofed header.
+  app.set("trust proxy", 1);
+
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
@@ -34,9 +38,22 @@ export function createApp() {
     next();
   });
 
+  // FRONTEND_URL may contain one origin or a comma-separated allowlist.
+  const allowedOrigins = env.frontendUrl
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
   app.use(
     cors({
-      origin: env.frontendUrl,
+      origin(origin, callback) {
+        if (!origin) {
+          callback(null, true);
+          return;
+        }
+
+        callback(null, allowedOrigins.includes(origin.replace(/\/+$/, "")));
+      },
       credentials: true,
     })
   );

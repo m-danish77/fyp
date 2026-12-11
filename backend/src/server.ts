@@ -20,13 +20,11 @@ async function bootstrap() {
     await realtimeBus.enableRedisPubSub();
   }
 
-  server.listen(env.port, () => {
+  server.listen(env.port, env.host, () => {
     console.log(
-      `[PSX Simulator API] Listening on http://localhost:${env.port} (${env.nodeEnv})`
+      `[PSX Simulator API] Listening on ${env.host}:${env.port} (${env.nodeEnv})`
     );
-    console.log(
-      `[PSX Simulator WS] WebSocket endpoint at ws://localhost:${env.port}/ws`
-    );
+    console.log("[PSX Simulator WS] WebSocket endpoint available at /ws");
     startMarketSimulator();
   });
 }

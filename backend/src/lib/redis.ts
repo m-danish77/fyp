@@ -1,7 +1,7 @@
 import Redis from "ioredis";
 import { env } from "../config/env";
 
-const disableRedis = process.env.DISABLE_REDIS === "true";
+const disableRedis = env.disableRedis;
 
 let commandClient: Redis | null = null;
 let pubClient: Redis | null = null;
@@ -35,6 +35,7 @@ function buildRedisClient(name: string): Redis {
 export async function initRedis(): Promise<boolean> {
   if (disableRedis) {
     redisReady = false;
+    console.log("[PSX Redis] Disabled via DISABLE_REDIS");
     return false;
   }
 

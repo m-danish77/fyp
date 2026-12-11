@@ -4,18 +4,38 @@ dotenv.config();
 
 const nodeEnv = process.env.NODE_ENV ?? "development";
 const rawJwtSecret = process.env.JWT_SECRET;
+const rawPort = Number(process.env.PORT ?? 4000);
 
-if (nodeEnv === "production" && !rawJwtSecret) {
-  throw new Error("JWT_SECRET environment variable must be set in production.");
+if (!Number.isInteger(rawPort) || rawPort <= 0 || rawPort > 65535) {
+  throw new Error("PORT must be an integer between 1 and 65535.");
+}
+
+if (nodeEnv === "production") {
+  const requiredProductionEnv = [
+    "DATABASE_URL",
+    "DIRECT_URL",
+    "JWT_SECRET",
+    "FRONTEND_URL",
+  ] as const;
+  const missing = requiredProductionEnv.filter(
+    (name) => !process.env[name]?.trim()
+  );
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing required production environment variables: ${missing.join(", ")}`
+    );
+  }
 }
 
 /**
  * Validated runtime environment settings for the backend server.
  */
 export const env = {
-  port: Number(process.env.PORT ?? 4000),
+  port: rawPort,
+  host: process.env.HOST?.trim() || "0.0.0.0",
   nodeEnv,
-  frontendUrl: process.env.FRONTEND_URL ?? "http://localhost:3000",
+  frontendUrl: process.env.FRONTEND_URL?.trim() || "http://localhost:3000",
   databaseUrl:
     process.env.DATABASE_URL ??
     "postgresql://postgres:postgres@localhost:5432/psx_simulator?schema=public",
@@ -26,6 +46,7 @@ export const env = {
     1000,
     Number(process.env.MARKET_TICK_INTERVAL_MS ?? 3000) || 3000
   ),
+  disableRedis: process.env.DISABLE_REDIS === "true",
   disableMarketSimulator: process.env.DISABLE_MARKET_SIMULATOR === "true",
   googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || null,
 };

@@ -1,7 +1,8 @@
 FROM node:22-alpine AS builder
 WORKDIR /app
 
-RUN apk add --no-cache openssl
+# Prisma needs OpenSSL on Alpine; libc6-compat covers native module compatibility.
+RUN apk add --no-cache openssl libc6-compat
 
 COPY package*.json ./
 COPY prisma ./prisma/
@@ -16,13 +17,16 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
-RUN apk add --no-cache openssl
+RUN apk add --no-cache openssl libc6-compat
 
 COPY package*.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
 
-EXPOSE 4000
+# Informational only. Render injects PORT (default 10000) at runtime, and the
+# server reads process.env.PORT instead of relying on this value.
+EXPOSE 10000
 
-CMD ["sh", "-c", "npx prisma migrate deploy && npx prisma db seed && node dist/server.js"]
+# Apply committed migrations only. Never run db seed or reset on startup.
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec node dist/server.js"]
