@@ -17,7 +17,6 @@ const registerSchema = z.object({
   fullName: z.string().trim().min(2, "Full name must be at least 2 characters").max(100),
   email: z.string().trim().email("Please provide a valid email address"),
   password: passwordSchema,
-  phone: z.string().trim().max(30).optional(),
 });
 
 const loginSchema = z.object({
@@ -31,7 +30,6 @@ const googleLoginSchema = z.object({
 
 const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2, "Full name must be at least 2 characters").max(100),
-  phone: z.string().trim().max(30).nullable().optional(),
 });
 
 const changePasswordSchema = z.object({

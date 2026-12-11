@@ -50,7 +50,6 @@ export async function requireAuth(
           id: true,
           email: true,
           fullName: true,
-          phone: true,
           role: true,
           isActive: true,
           createdAt: true,

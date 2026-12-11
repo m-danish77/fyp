@@ -4,7 +4,6 @@ export interface AuthUser {
   id: string;
   email: string;
   fullName: string;
-  phone: string | null;
   role: UserRole;
   isActive: boolean;
   createdAt: string;

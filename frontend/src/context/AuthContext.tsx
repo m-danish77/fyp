@@ -21,7 +21,6 @@ interface RegisterPayload {
   fullName: string;
   email: string;
   password: string;
-  phone?: string;
 }
 
 interface LoginPayload {
@@ -38,7 +37,7 @@ interface AuthContextValue {
   register: (payload: RegisterPayload) => Promise<void>;
   logout: () => void;
   refreshProfile: () => Promise<void>;
-  updateProfile: (payload: { fullName: string; phone?: string | null }) => Promise<void>;
+  updateProfile: (payload: { fullName: string }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -131,7 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [loadMe, token]);
 
   const updateProfile = useCallback(
-    async (payload: { fullName: string; phone?: string | null }) => {
+    async (payload: { fullName: string }) => {
       if (!token) return;
       const updated = await apiFetch<AuthProfileResponse>("/api/users/profile", {
         method: "PATCH",

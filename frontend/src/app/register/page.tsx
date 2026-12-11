@@ -13,7 +13,6 @@ export default function RegisterPage() {
   const { register } = useAuth();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -34,7 +33,6 @@ export default function RegisterPage() {
         fullName,
         email,
         password,
-        phone: phone.trim() || undefined,
       });
       router.push("/");
     } catch (err) {
@@ -107,23 +105,6 @@ export default function RegisterPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="ali.raza@example.com"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="reg-phone"
-              className="mb-1 block text-xs font-medium text-slate-700"
-            >
-              Phone Number <span className="text-slate-400">(Optional)</span>
-            </label>
-            <input
-              id="reg-phone"
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="+92 300 0000000"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
             />
           </div>

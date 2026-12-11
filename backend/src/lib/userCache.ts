@@ -8,7 +8,6 @@ export interface CachedAuthUser {
   id: string;
   email: string;
   fullName: string;
-  phone: string | null;
   role: UserRole;
   isActive: boolean;
   createdAt: Date;

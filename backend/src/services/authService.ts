@@ -14,7 +14,6 @@ interface RegisterInput {
   fullName: string;
   email: string;
   password: string;
-  phone?: string;
 }
 
 interface LoginInput {
@@ -24,14 +23,12 @@ interface LoginInput {
 
 interface UpdateProfileInput {
   fullName: string;
-  phone?: string | null;
 }
 
 function formatSafeUser(user: {
   id: string;
   email: string;
   fullName: string;
-  phone: string | null;
   role: "TRADER" | "ADMIN";
   isActive: boolean;
   createdAt: Date;
@@ -42,7 +39,6 @@ function formatSafeUser(user: {
       id: user.id,
       email: user.email,
       fullName: user.fullName,
-      phone: user.phone,
       role: user.role,
       isActive: user.isActive,
       createdAt: user.createdAt.toISOString(),
@@ -65,7 +61,6 @@ async function createTraderAccount(input: {
   email: string;
   passwordHash: string;
   fullName: string;
-  phone?: string | null;
   googleId?: string;
 }) {
   return prisma.$transaction(async (tx) => {
@@ -74,7 +69,6 @@ async function createTraderAccount(input: {
         email: input.email,
         passwordHash: input.passwordHash,
         fullName: input.fullName,
-        phone: input.phone?.trim() || null,
         ...(input.googleId ? { googleId: input.googleId } : {}),
       },
     });
@@ -124,7 +118,6 @@ export async function registerUser(input: RegisterInput) {
     email: normalizedEmail,
     passwordHash,
     fullName: input.fullName.trim(),
-    phone: input.phone,
   });
 
   const token = signAccessToken({
@@ -287,7 +280,7 @@ export async function getUserProfile(userId: string) {
 }
 
 /**
- * Updates editable user profile fields (full name and optional phone number).
+ * Updates editable user profile fields (full name).
  */
 export async function updateUserProfile(
   userId: string,
@@ -297,7 +290,6 @@ export async function updateUserProfile(
     where: { id: userId },
     data: {
       fullName: input.fullName.trim(),
-      phone: input.phone === undefined ? undefined : input.phone?.trim() || null,
     },
     include: {
       account: {

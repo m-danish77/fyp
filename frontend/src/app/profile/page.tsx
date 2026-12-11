@@ -19,14 +19,10 @@ function ProfileDetailsForm({
   user: AuthUser;
   account: AccountSummary | null;
   token: string | null;
-  updateProfile: (payload: {
-    fullName: string;
-    phone?: string | null;
-  }) => Promise<void>;
+  updateProfile: (payload: { fullName: string }) => Promise<void>;
   logout: () => void;
 }) {
   const [fullName, setFullName] = useState(user.fullName);
-  const [phone, setPhone] = useState(user.phone ?? "");
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
   const [profileErr, setProfileErr] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -43,7 +39,7 @@ function ProfileDetailsForm({
     setProfileErr(null);
     setSavingProfile(true);
     try {
-      await updateProfile({ fullName, phone: phone.trim() || null });
+      await updateProfile({ fullName });
       setProfileMsg("Profile updated successfully.");
     } catch (err) {
       setProfileErr(
@@ -153,14 +149,13 @@ function ProfileDetailsForm({
 
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-600">
-              Phone Number
+              Email Address
             </label>
             <input
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="+92 300 0000000"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              type="email"
+              readOnly
+              value={user.email}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600"
             />
           </div>
 

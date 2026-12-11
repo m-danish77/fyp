@@ -100,7 +100,7 @@ This file records all completed environment setups, architectural decisions, cre
 - Implemented all Stage 1 / Step 3 pages:
   - `/login` (`frontend/src/app/login/page.tsx`)
   - `/register` (`frontend/src/app/register/page.tsx`)
-  - `/profile` (`frontend/src/app/profile/page.tsx` — edit name/phone & change password)
+  - `/profile` (`frontend/src/app/profile/page.tsx` — edit name & change password)
   - `/stocks` (`frontend/src/app/stocks/page.tsx`) and `/stocks/[symbol]` (`frontend/src/app/stocks/[symbol]/page.tsx`)
   - `/watchlist` (`frontend/src/app/watchlist/page.tsx`), `/portfolio` (`frontend/src/app/portfolio/page.tsx`), and `/orders` (`frontend/src/app/orders/page.tsx`).
 
