@@ -1,4 +1,4 @@
-import { PriceTimeframe, Stock } from "@prisma/client";
+import { OrderStatus, PriceTimeframe, Prisma, Stock } from "@prisma/client";
 import { env } from "../config/env";
 import { SAMPLE_INDICES } from "../data/sampleStocks";
 import { prisma } from "../lib/prisma";
@@ -142,30 +142,42 @@ export async function runMarketSimulationTick(): Promise<{
     const d1Bucket = getDayBucketUtc(now);
     const updatedQuotes: MarketQuote[] = [];
     const movedStockIds: string[] = [];
+    const operations: Prisma.PrismaPromise<unknown>[] = [];
+
+    // Load today's candles for every stock in one round trip instead of two
+    // per stock. Neon latency makes per-row lookups very expensive.
+    const existingCandles = await prisma.priceHistory.findMany({
+      where: {
+        stockId: { in: stocks.map((stock) => stock.id) },
+        OR: [
+          { timeframe: PriceTimeframe.D1, recordedAt: d1Bucket },
+          { timeframe: PriceTimeframe.M15, recordedAt: m15Bucket },
+        ],
+      },
+      select: {
+        stockId: true,
+        timeframe: true,
+        high: true,
+        low: true,
+      },
+    });
+
+    const candleKey = (stockId: string, timeframe: PriceTimeframe) =>
+      `${stockId}:${timeframe}`;
+    const candleMap = new Map(
+      existingCandles.map((candle) => [
+        candleKey(candle.stockId, candle.timeframe),
+        candle,
+      ])
+    );
 
     for (const stock of stocks) {
-      const [existingD1, existingM15] = await Promise.all([
-        prisma.priceHistory.findUnique({
-          where: {
-            stockId_timeframe_recordedAt: {
-              stockId: stock.id,
-              timeframe: PriceTimeframe.D1,
-              recordedAt: d1Bucket,
-            },
-          },
-          select: { id: true },
-        }),
-        prisma.priceHistory.findUnique({
-          where: {
-            stockId_timeframe_recordedAt: {
-              stockId: stock.id,
-              timeframe: PriceTimeframe.M15,
-              recordedAt: m15Bucket,
-            },
-          },
-          select: { high: true, low: true },
-        }),
-      ]);
+      const existingD1 = candleMap.get(
+        candleKey(stock.id, PriceTimeframe.D1)
+      );
+      const existingM15 = candleMap.get(
+        candleKey(stock.id, PriceTimeframe.M15)
+      );
 
       const isNewTradingDay = !existingD1;
       const {
@@ -177,23 +189,45 @@ export async function runMarketSimulationTick(): Promise<{
         volumeDelta,
       } = computeNextSimulatedPrice(stock, isNewTradingDay);
 
-      const updated = await prisma.stock.update({
-        where: { id: stock.id },
-        data: {
-          currentPrice: nextPrice,
-          highPrice: nextHigh,
-          lowPrice: nextLow,
-          ...(isNewTradingDay
-            ? {
-                previousClose: nextPrevClose,
-                openPrice: nextOpen,
-                volume: volumeDelta,
-              }
-            : {
-                volume: { increment: volumeDelta },
-              }),
-        },
-      });
+      const nextVolume = isNewTradingDay
+        ? volumeDelta
+        : stock.volume + volumeDelta;
+
+      // Mirror the database write locally so quotes can be built without
+      // another read of the updated row.
+      const updatedStock: Stock = {
+        ...stock,
+        currentPrice: new Prisma.Decimal(nextPrice),
+        highPrice: new Prisma.Decimal(nextHigh),
+        lowPrice: new Prisma.Decimal(nextLow),
+        volume: nextVolume,
+        ...(isNewTradingDay
+          ? {
+              previousClose: new Prisma.Decimal(nextPrevClose),
+              openPrice: new Prisma.Decimal(nextOpen),
+            }
+          : {}),
+      };
+
+      operations.push(
+        prisma.stock.update({
+          where: { id: stock.id },
+          data: {
+            currentPrice: nextPrice,
+            highPrice: nextHigh,
+            lowPrice: nextLow,
+            ...(isNewTradingDay
+              ? {
+                  previousClose: nextPrevClose,
+                  openPrice: nextOpen,
+                  volume: volumeDelta,
+                }
+              : {
+                  volume: { increment: volumeDelta },
+                }),
+          },
+        })
+      );
 
       const m15High = existingM15
         ? Math.max(Number(existingM15.high), nextPrice)
@@ -203,7 +237,7 @@ export async function runMarketSimulationTick(): Promise<{
         : Math.min(Number(stock.currentPrice), nextPrice);
 
       // Keep intraday M15 and today's D1 candles aligned with live simulation.
-      await Promise.all([
+      operations.push(
         prisma.priceHistory.upsert({
           where: {
             stockId_timeframe_recordedAt: {
@@ -241,7 +275,7 @@ export async function runMarketSimulationTick(): Promise<{
             high: nextHigh,
             low: nextLow,
             close: nextPrice,
-            volume: updated.volume,
+            volume: nextVolume,
           },
           create: {
             stockId: stock.id,
@@ -250,14 +284,23 @@ export async function runMarketSimulationTick(): Promise<{
             high: nextHigh,
             low: nextLow,
             close: nextPrice,
-            volume: updated.volume,
+            volume: nextVolume,
             recordedAt: d1Bucket,
           },
-        }),
-      ]);
+        })
+      );
 
-      updatedQuotes.push(formatStockQuote(updated));
-      movedStockIds.push(updated.id);
+      updatedQuotes.push(formatStockQuote(updatedStock));
+      movedStockIds.push(updatedStock.id);
+    }
+
+    // Send the writes in a few batched transactions so the simulator uses far
+    // fewer network round trips while still keeping each batch atomic.
+    const WRITE_BATCH_SIZE = 30;
+    for (let index = 0; index < operations.length; index += WRITE_BATCH_SIZE) {
+      await prisma.$transaction(
+        operations.slice(index, index + WRITE_BATCH_SIZE)
+      );
     }
 
     // Evaluate open LIMIT orders for stocks that ticked and emit matched/rejected events.
@@ -265,15 +308,22 @@ export async function runMarketSimulationTick(): Promise<{
     const allMatchedTrades: ReturnType<typeof formatTradeDto>[] = [];
     const allRejectedOrderIds: string[] = [];
 
-    for (const stockId of movedStockIds) {
-      const hasOpenLimit = await prisma.order.count({
-        where: {
-          stockId,
-          status: { in: ["OPEN", "PARTIAL"] },
-        },
-      });
-      if (hasOpenLimit === 0) continue;
+    // One grouped query replaces a `count` per moved stock.
+    const openLimitGroups = await prisma.order.groupBy({
+      by: ["stockId"],
+      where: {
+        stockId: { in: movedStockIds },
+        status: { in: [OrderStatus.OPEN, OrderStatus.PARTIAL] },
+      },
+      _count: { _all: true },
+    });
+    const stocksWithOpenLimits = new Set(
+      openLimitGroups
+        .filter((group) => group._count._all > 0)
+        .map((group) => group.stockId)
+    );
 
+    for (const stockId of stocksWithOpenLimits) {
       const matchRes = await matchOpenLimitOrdersForStock(stockId);
       matchedOrdersCount += matchRes.matchedCount;
       allMatchedTrades.push(...matchRes.trades);

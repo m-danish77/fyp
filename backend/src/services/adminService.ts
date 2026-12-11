@@ -7,6 +7,7 @@ import {
   UserRole,
 } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { invalidateCachedUser } from "../lib/userCache";
 import { AppError } from "../utils/errors";
 import { invalidateMarketCache } from "./marketCache";
 import { formatStockQuote, marketDataService } from "./marketData";
@@ -322,6 +323,8 @@ export async function updateAdminUser(
       },
     },
   });
+
+  invalidateCachedUser(targetUserId);
 
   return {
     user: {

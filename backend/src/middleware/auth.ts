@@ -1,18 +1,15 @@
 import { UserRole } from "@prisma/client";
 import { NextFunction, Request, Response } from "express";
 import { prisma } from "../lib/prisma";
+import {
+  CachedAuthUser,
+  getCachedUser,
+  setCachedUser,
+} from "../lib/userCache";
 import { AppError } from "../utils/errors";
 import { verifyAccessToken } from "../utils/jwt";
 
-export interface AuthenticatedUser {
-  id: string;
-  email: string;
-  fullName: string;
-  phone: string | null;
-  role: UserRole;
-  isActive: boolean;
-  createdAt: Date;
-}
+export type AuthenticatedUser = CachedAuthUser;
 
 export interface AuthenticatedRequest extends Request {
   user?: AuthenticatedUser;
@@ -44,18 +41,26 @@ export async function requireAuth(
       throw new AppError("Invalid or expired authentication token.", 401);
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: payload.sub },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        phone: true,
-        role: true,
-        isActive: true,
-        createdAt: true,
-      },
-    });
+    let user = getCachedUser(payload.sub);
+
+    if (!user) {
+      user = await prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          phone: true,
+          role: true,
+          isActive: true,
+          createdAt: true,
+        },
+      });
+
+      if (user) {
+        setCachedUser(user);
+      }
+    }
 
     if (!user || !user.isActive) {
       throw new AppError("User account is inactive or no longer exists.", 401);

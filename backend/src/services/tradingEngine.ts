@@ -11,9 +11,9 @@ import {
 import { prisma } from "../lib/prisma";
 import { INTERACTIVE_TRANSACTION_OPTIONS } from "../lib/transactionOptions";
 import { AppError } from "../utils/errors";
-import { applyAccountMutation } from "./walletService";
+import { applyAccountMutation, LockedAccountRow } from "./walletService";
 
-type OrderWithStock = Order & {
+export type OrderWithStock = Order & {
   stock: Pick<
     Stock,
     "id" | "symbol" | "name" | "sector" | "currentPrice" | "isActive"
@@ -161,23 +161,26 @@ async function updateHoldingForTrade(
  */
 export async function executeOrderInTransaction(
   tx: Prisma.TransactionClient,
-  orderId: string
+  orderId: string,
+  lockedAccount: LockedAccountRow,
+  preloadedOrder?: OrderWithStock
 ) {
-  const order = (await tx.order.findUnique({
-    where: { id: orderId },
-    include: {
-      stock: {
-        select: {
-          id: true,
-          symbol: true,
-          name: true,
-          sector: true,
-          currentPrice: true,
-          isActive: true,
+  const order = (preloadedOrder ??
+    (await tx.order.findUnique({
+      where: { id: orderId },
+      include: {
+        stock: {
+          select: {
+            id: true,
+            symbol: true,
+            name: true,
+            sector: true,
+            currentPrice: true,
+            isActive: true,
+          },
         },
       },
-    },
-  })) as OrderWithStock | null;
+    }))) as OrderWithStock | null;
 
   if (!order) {
     throw new AppError("Order not found for execution.", 404);
@@ -250,6 +253,7 @@ export async function executeOrderInTransaction(
     amount: totalAmountNumber,
     referenceId: trade.id,
     description: `${order.side} ${fillQuantity} ${order.stock.symbol} @ Rs. ${executionPrice.toFixed(2)}`,
+    lockedAccount,
   });
 
   await updateHoldingForTrade(tx, {
@@ -290,6 +294,7 @@ export async function executeOrderInTransaction(
           name: true,
           sector: true,
           currentPrice: true,
+          isActive: true,
         },
       },
     },
@@ -302,6 +307,11 @@ export async function executeOrderInTransaction(
     },
   });
 
+  const accountBalance =
+    order.side === OrderSide.BUY
+      ? new Prisma.Decimal(lockedAccount.balance).minus(totalAmountDecimal)
+      : new Prisma.Decimal(lockedAccount.balance).plus(totalAmountDecimal);
+
   const finalTrade = {
     ...trade,
     order: {
@@ -313,6 +323,7 @@ export async function executeOrderInTransaction(
   return {
     order: updatedOrder,
     trade: formatTradeDto(finalTrade),
+    accountBalance,
   };
 }
 
@@ -376,9 +387,16 @@ export async function matchOpenLimitOrdersForStock(stockId: string) {
 
     try {
       const result = await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`
-          SELECT id FROM accounts WHERE user_id = ${candidate.userId} FOR UPDATE
+        const lockedAccounts = await tx.$queryRaw<LockedAccountRow[]>`
+          SELECT id, balance, currency
+          FROM accounts
+          WHERE user_id = ${candidate.userId}
+          FOR UPDATE
         `;
+        const lockedAccount = lockedAccounts[0];
+        if (!lockedAccount) {
+          return null;
+        }
 
         const freshOrder = await tx.order.findUnique({
           where: { id: candidate.id },
@@ -407,7 +425,7 @@ export async function matchOpenLimitOrdersForStock(stockId: string) {
           return null;
         }
 
-        return executeOrderInTransaction(tx, freshOrder.id);
+        return executeOrderInTransaction(tx, freshOrder.id, lockedAccount);
       }, INTERACTIVE_TRANSACTION_OPTIONS);
 
       if (result) {

@@ -117,7 +117,9 @@ export function OrderTicketPanel({
 
       setCreatedOrder(result.order);
       setExecutedTrade(result.trade ?? null);
-      await Promise.all([refreshAvailability(), refreshProfile()]);
+      // Release the submit state immediately; these refreshes only update
+      // secondary UI and should not block the success feedback.
+      void Promise.allSettled([refreshAvailability(), refreshProfile()]);
       onOrderSuccess?.(result.order);
     } catch (err) {
       setErrorMessage(

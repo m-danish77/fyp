@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { Prisma, TransactionType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { invalidateCachedUser } from "../lib/userCache";
 import { AppError } from "../utils/errors";
 import { signAccessToken } from "../utils/jwt";
 import type { GoogleProfile } from "./googleAuthService";
@@ -304,6 +305,8 @@ export async function updateUserProfile(
       },
     },
   });
+
+  invalidateCachedUser(userId);
 
   return formatSafeUser(user);
 }

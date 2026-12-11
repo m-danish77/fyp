@@ -213,7 +213,8 @@ export default function OrdersPage() {
       setNotice(
         `Cancelled ${res.order.side} ${res.order.quantity} ${res.order.symbol} order.`
       );
-      await Promise.all([loadOrders(), refreshProfile()]);
+      // Do not keep the button disabled while the list/profile refresh.
+      void Promise.allSettled([loadOrders(), refreshProfile()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to cancel order.");
     } finally {

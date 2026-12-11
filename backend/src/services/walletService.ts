@@ -45,7 +45,7 @@ export async function computeReservedBuyCash(
   return reservedCash;
 }
 
-interface LockedAccountRow {
+export interface LockedAccountRow {
   id: string;
   balance: Prisma.Decimal | string | number;
   currency: string;
@@ -57,6 +57,11 @@ export interface AccountMutationInput {
   amount: number;
   referenceId?: string;
   description?: string;
+  /**
+   * Account row already locked with `SELECT ... FOR UPDATE` in the caller's
+   * transaction. Passing it avoids a second lock/read round trip.
+   */
+  lockedAccount?: LockedAccountRow;
 }
 
 /**
@@ -124,14 +129,16 @@ export async function applyAccountMutation(
     isTransfer ? MAX_VIRTUAL_TRANSFER_PKR : 1_000_000_000
   );
 
-  const lockedRows = await tx.$queryRaw<LockedAccountRow[]>`
-    SELECT id, balance, currency
-    FROM accounts
-    WHERE user_id = ${input.userId}
-    FOR UPDATE
-  `;
-
-  const accountRow = lockedRows[0];
+  const accountRow =
+    input.lockedAccount ??
+    (
+      await tx.$queryRaw<LockedAccountRow[]>`
+        SELECT id, balance, currency
+        FROM accounts
+        WHERE user_id = ${input.userId}
+        FOR UPDATE
+      `
+    )[0];
   if (!accountRow) {
     throw new AppError("Virtual wallet account not found.", 404);
   }

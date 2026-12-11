@@ -14,7 +14,7 @@ import {
   executeOrderInTransaction,
   isOrderImmediatelyExecutable,
 } from "./tradingEngine";
-import { computeReservedBuyCash } from "./walletService";
+import { computeReservedBuyCash, LockedAccountRow } from "./walletService";
 
 const MAX_ORDER_QUANTITY = 1_000_000;
 const MAX_LIMIT_PRICE_PKR = 1_000_000;
@@ -29,12 +29,6 @@ const CANCELLABLE_ORDER_STATUSES: OrderStatus[] = [
   OrderStatus.PENDING,
   OrderStatus.OPEN,
 ];
-
-interface LockedAccountRow {
-  id: string;
-  balance: Prisma.Decimal | string | number;
-  currency: string;
-}
 
 export interface CreateOrderInput {
   symbol: string;
@@ -267,7 +261,7 @@ export async function placeOrder(userId: string, input: CreateOrderInput) {
       throw new AppError("Virtual wallet account not found.", 404);
     }
 
-    const accountBalance = new Prisma.Decimal(accountRow.balance);
+    let accountBalance = new Prisma.Decimal(accountRow.balance);
     const effectiveUnitPrice =
       limitPriceDecimal ?? new Prisma.Decimal(stock.currentPrice);
     const estimatedOrderTotal = effectiveUnitPrice.mul(input.quantity);
@@ -314,6 +308,7 @@ export async function placeOrder(userId: string, input: CreateOrderInput) {
             name: true,
             sector: true,
             currentPrice: true,
+            isActive: true,
           },
         },
       },
@@ -330,21 +325,18 @@ export async function placeOrder(userId: string, input: CreateOrderInput) {
         createdOrder.limitPrice
       )
     ) {
-      const execution = await executeOrderInTransaction(tx, createdOrder.id);
+      const execution = await executeOrderInTransaction(
+        tx,
+        createdOrder.id,
+        accountRow,
+        createdOrder
+      );
       finalOrder = execution.order;
       executedTrade = execution.trade;
+      accountBalance = execution.accountBalance;
     }
 
-    const updatedAccount = await tx.account.findUniqueOrThrow({
-      where: { id: accountRow.id },
-      select: { balance: true },
-    });
-
-    const updatedBp = await computeBuyingPower(
-      tx,
-      userId,
-      new Prisma.Decimal(updatedAccount.balance)
-    );
+    const updatedBp = await computeBuyingPower(tx, userId, accountBalance);
 
     return {
       order: formatOrderDto(finalOrder),
