@@ -7,6 +7,7 @@ import {
   Stock,
 } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { INTERACTIVE_TRANSACTION_OPTIONS } from "../lib/transactionOptions";
 import { AppError } from "../utils/errors";
 import { marketDataService } from "./marketData";
 import {
@@ -350,7 +351,7 @@ export async function placeOrder(userId: string, input: CreateOrderInput) {
       trade: executedTrade,
       buyingPower: serializeBuyingPower(updatedBp),
     };
-  });
+  }, INTERACTIVE_TRANSACTION_OPTIONS);
 }
 
 /**
@@ -534,7 +535,7 @@ export async function cancelUserOrder(userId: string, orderId: string) {
       order: formatOrderDto(cancelled),
       buyingPower: serializeBuyingPower(updatedBp),
     };
-  });
+  }, INTERACTIVE_TRANSACTION_OPTIONS);
 }
 
 export interface OrderBookLevel {

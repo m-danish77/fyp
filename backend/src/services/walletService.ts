@@ -1,5 +1,6 @@
 import { OrderSide, OrderStatus, Prisma, TransactionType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { INTERACTIVE_TRANSACTION_OPTIONS } from "../lib/transactionOptions";
 import { AppError } from "../utils/errors";
 
 const MAX_VIRTUAL_TRANSFER_PKR = 10_000_000;
@@ -296,13 +297,15 @@ export async function depositVirtualFunds(
   amount: number,
   description?: string
 ) {
-  return prisma.$transaction((tx) =>
-    applyAccountMutation(tx, {
-      userId,
-      type: TransactionType.DEPOSIT,
-      amount,
-      description: description?.trim() || "Virtual wallet deposit",
-    })
+  return prisma.$transaction(
+    (tx) =>
+      applyAccountMutation(tx, {
+        userId,
+        type: TransactionType.DEPOSIT,
+        amount,
+        description: description?.trim() || "Virtual wallet deposit",
+      }),
+    INTERACTIVE_TRANSACTION_OPTIONS
   );
 }
 
@@ -314,13 +317,15 @@ export async function withdrawVirtualFunds(
   amount: number,
   description?: string
 ) {
-  return prisma.$transaction((tx) =>
-    applyAccountMutation(tx, {
-      userId,
-      type: TransactionType.WITHDRAWAL,
-      amount,
-      description: description?.trim() || "Virtual wallet withdrawal",
-    })
+  return prisma.$transaction(
+    (tx) =>
+      applyAccountMutation(tx, {
+        userId,
+        type: TransactionType.WITHDRAWAL,
+        amount,
+        description: description?.trim() || "Virtual wallet withdrawal",
+      }),
+    INTERACTIVE_TRANSACTION_OPTIONS
   );
 }
 

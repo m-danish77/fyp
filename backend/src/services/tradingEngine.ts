@@ -9,6 +9,7 @@ import {
   TransactionType,
 } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { INTERACTIVE_TRANSACTION_OPTIONS } from "../lib/transactionOptions";
 import { AppError } from "../utils/errors";
 import { applyAccountMutation } from "./walletService";
 
@@ -407,7 +408,7 @@ export async function matchOpenLimitOrdersForStock(stockId: string) {
         }
 
         return executeOrderInTransaction(tx, freshOrder.id);
-      });
+      }, INTERACTIVE_TRANSACTION_OPTIONS);
 
       if (result) {
         matchedCount += 1;
