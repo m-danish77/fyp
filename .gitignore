@@ -16,6 +16,12 @@ build/
 .env.test.local
 .env.production.local
 
+# Migration-only credentials (never commit)
+.env.migration.local
+
+# Database backups contain real user data (never commit)
+migration-backups/
+
 # Logs
 *.log
 npm-debug.log*
