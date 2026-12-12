@@ -7,7 +7,7 @@ import {
   useEffect,
   useState,
 } from "react";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 import {
   AccountSummary,
   AuthProfileResponse,
@@ -17,6 +17,9 @@ import {
 } from "@/types/auth";
 
 const TOKEN_STORAGE_KEY = "psx_sim_token";
+const PROFILE_STORAGE_KEY = "psx_sim_profile";
+
+const PROFILE_REQUEST_ATTEMPTS = 5;
 
 interface RegisterPayload {
   fullName: string;
@@ -27,6 +30,11 @@ interface RegisterPayload {
 interface LoginPayload {
   email: string;
   password: string;
+}
+
+interface CachedProfile {
+  user: AuthUser;
+  account: AccountSummary | null;
 }
 
 interface AuthContextValue {
@@ -43,6 +51,34 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+function readCachedProfile(): CachedProfile | null {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+
+    const parsed = JSON.parse(raw) as CachedProfile;
+    if (!parsed?.user?.id) return null;
+
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedProfile(
+  user: AuthUser,
+  account: AccountSummary | null
+): void {
+  localStorage.setItem(
+    PROFILE_STORAGE_KEY,
+    JSON.stringify({ user, account } satisfies CachedProfile)
+  );
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [account, setAccount] = useState<AccountSummary | null>(null);
@@ -51,21 +87,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearSession = useCallback(() => {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(PROFILE_STORAGE_KEY);
     setToken(null);
     setUser(null);
     setAccount(null);
   }, []);
 
-  const loadMe = useCallback(
-    async (activeToken: string) => {
-      const profile = await apiFetch<AuthProfileResponse>("/api/auth/me", {
-        token: activeToken,
-      });
-      setUser(profile.user);
-      setAccount(profile.account);
-    },
-    []
-  );
+  /**
+   * Loads the authenticated profile. A sleeping backend (for example, a free
+   * Render instance waking from idle) can return a transient failure, so retry
+   * those instead of treating the saved session as invalid.
+   */
+  const loadMe = useCallback(async (activeToken: string) => {
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt < PROFILE_REQUEST_ATTEMPTS; attempt++) {
+      try {
+        const profile = await apiFetch<AuthProfileResponse>("/api/auth/me", {
+          token: activeToken,
+        });
+        setUser(profile.user);
+        setAccount(profile.account);
+        writeCachedProfile(profile.user, profile.account);
+        return;
+      } catch (error) {
+        lastError = error;
+        const isTransient = !(error instanceof ApiError) || error.status >= 500;
+
+        if (!isTransient || attempt === PROFILE_REQUEST_ATTEMPTS - 1) {
+          throw error;
+        }
+
+        await wait(1500 * (attempt + 1));
+      }
+    }
+
+    throw lastError;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -77,11 +135,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      // Show the last known profile immediately, then validate it in the
+      // background. This keeps the app usable while a cold backend wakes up.
+      const cached = readCachedProfile();
+      if (cached && active) {
+        setUser(cached.user);
+        setAccount(cached.account);
+        setToken(saved);
+        setIsLoading(false);
+      }
+
       try {
         await loadMe(saved);
         if (active) setToken(saved);
-      } catch {
-        if (active) clearSession();
+      } catch (error) {
+        if (!active) return;
+
+        // Only a rejected session should sign the user out. Network errors and
+        // 5xx responses are temporary and must not erase a valid token.
+        if (
+          error instanceof ApiError &&
+          (error.status === 401 || error.status === 403)
+        ) {
+          clearSession();
+        } else if (!cached) {
+          setToken(saved);
+        }
       } finally {
         if (active) setIsLoading(false);
       }
@@ -94,6 +173,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const applyAuth = useCallback((res: AuthResponse) => {
     localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
+    writeCachedProfile(res.user, res.account);
     setToken(res.token);
     setUser(res.user);
     setAccount(res.account);
@@ -139,6 +219,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setUser(updated.user);
       setAccount(updated.account);
+      writeCachedProfile(updated.user, updated.account);
     },
     [token]
   );
