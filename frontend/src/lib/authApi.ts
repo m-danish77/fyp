@@ -1,7 +1,7 @@
 import { apiFetch } from "./api";
 import type {
-  PasswordChangeConfirmResponse,
-  PasswordChangeRequestResponse,
+  PasswordResetRequestResponse,
+  PasswordResetResponse,
   ResendVerificationResponse,
   VerifyEmailResponse,
 } from "@/types/auth";
@@ -27,33 +27,22 @@ export function verifyEmailToken(token: string) {
 }
 
 /**
- * Validates the current password and asks the backend to email a confirmation
- * link. The password is not changed until that link is confirmed.
+ * Requests a password reset link. The API always returns the same generic
+ * message so the endpoint cannot be used to probe registered emails.
  */
-export function requestPasswordChange(
-  authToken: string,
-  currentPassword: string,
-  newPassword: string
-) {
-  return apiFetch<PasswordChangeRequestResponse>(
-    "/api/auth/change-password/request",
-    {
-      method: "POST",
-      token: authToken,
-      body: JSON.stringify({ currentPassword, newPassword }),
-    }
-  );
+export function requestPasswordReset(email: string) {
+  return apiFetch<PasswordResetRequestResponse>("/api/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
 }
 
 /**
- * Applies a pending password change using the token from the confirmation email.
+ * Applies a new password using the token from the reset email.
  */
-export function confirmPasswordChange(token: string) {
-  return apiFetch<PasswordChangeConfirmResponse>(
-    "/api/auth/change-password/confirm",
-    {
-      method: "POST",
-      body: JSON.stringify({ token }),
-    }
-  );
+export function resetPassword(token: string, password: string) {
+  return apiFetch<PasswordResetResponse>("/api/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify({ token, password }),
+  });
 }

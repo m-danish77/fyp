@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { PasswordInput } from "@/components/PasswordInput";
 import { ApiError } from "@/lib/api";
 import { resendVerificationEmail } from "@/lib/authApi";
 
@@ -123,21 +124,27 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label
-              htmlFor="login-password"
-              className="mb-1 block text-xs font-medium text-slate-700"
-            >
-              Password
-            </label>
-            <input
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label
+                htmlFor="login-password"
+                className="block text-xs font-medium text-slate-700"
+              >
+                Password
+              </label>
+              <Link
+                href="/forgot-password"
+                className="text-xs font-semibold text-blue-600 hover:text-blue-700"
+              >
+                Forgot password?
+              </Link>
+            </div>
+            <PasswordInput
               id="login-password"
-              type="password"
               required
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
             />
           </div>
 

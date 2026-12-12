@@ -135,7 +135,7 @@ npm run build
 | Domain | Endpoints |
 |---|---|
 | Health & Overview | `GET /api/health`, `GET /api/market/preview` |
-| Auth & Profile | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/google`, `GET /api/auth/verify-email`, `POST /api/auth/resend-verification`, `GET /api/auth/me`, `PATCH /api/users/profile`, `POST /api/auth/change-password/request`, `POST /api/auth/change-password/confirm` |
+| Auth & Profile | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/google`, `GET /api/auth/verify-email`, `POST /api/auth/resend-verification`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, `GET /api/auth/me`, `PATCH /api/users/profile` |
 | Virtual Wallet | `GET /api/wallet`, `POST /api/wallet/deposit`, `POST /api/wallet/withdraw`, `GET /api/wallet/transactions` |
 | Stocks & Order Book | `GET /api/stocks`, `GET /api/stocks/:symbol`, `GET /api/stocks/:symbol/history`, `GET /api/stocks/:symbol/order-book` |
 | Watchlist | `GET /api/watchlist`, `POST /api/watchlist`, `DELETE /api/watchlist/:symbol` |

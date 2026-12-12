@@ -13,10 +13,9 @@ import {
 import {
   createOpaqueToken,
   hashOpaqueToken,
-  PASSWORD_CHANGE_TOKEN_TTL_MINUTES,
-  PASSWORD_CHANGE_TOKEN_TTL_MS,
+  PASSWORD_RESET_TOKEN_TTL_MS,
 } from "../utils/tokens";
-import { sendPasswordChangeEmail, sendVerificationEmail } from "./emailService";
+import { sendPasswordResetEmail, sendVerificationEmail } from "./emailService";
 import type { GoogleProfile } from "./googleAuthService";
 
 export const STARTING_VIRTUAL_BALANCE = new Prisma.Decimal("1000000.00");
@@ -441,125 +440,81 @@ export async function updateUserProfile(
   return formatSafeUser(user);
 }
 
+/** Returned for every reset request so the endpoint cannot leak registered emails. */
+const PASSWORD_RESET_REQUEST_MESSAGE =
+  "If an account exists for that email address, a password reset link has been sent.";
+
 /**
- * Validates the current password and emails a confirmation link. The password
- * is not changed until the user opens the link and confirms, which proves
- * ownership of the account's email address.
+ * Starts an unauthenticated password reset. The response is identical whether
+ * or not the email is registered, and delivery failures are only logged.
  */
-export async function requestPasswordChange(
-  userId: string,
-  currentPassword: string,
-  newPassword: string
-) {
+export async function requestPasswordReset(rawEmail: string) {
+  const email = rawEmail.trim().toLowerCase();
+
   const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: {
-      id: true,
-      email: true,
-      passwordHash: true,
-      isActive: true,
-      isVerified: true,
-    },
+    where: { email },
+    select: { id: true, email: true, isActive: true },
   });
 
-  if (!user) {
-    throw new AppError("User not found.", 404);
+  if (!user || !user.isActive) {
+    return { message: PASSWORD_RESET_REQUEST_MESSAGE };
   }
 
-  if (!user.isActive) {
-    throw new AppError(
-      "This account has been deactivated by an administrator.",
-      403
-    );
-  }
-
-  if (!user.isVerified) {
-    throw new AppError(
-      "Please verify your email before changing your password.",
-      403,
-      "EMAIL_NOT_VERIFIED"
-    );
-  }
-
-  const valid = await bcrypt.compare(currentPassword, user.passwordHash);
-  if (!valid) {
-    throw new AppError(
-      "Current password is incorrect.",
-      400,
-      "INVALID_CURRENT_PASSWORD"
-    );
-  }
-
-  if (currentPassword === newPassword) {
-    throw new AppError(
-      "New password must be different from the current password.",
-      400,
-      "PASSWORD_UNCHANGED"
-    );
-  }
-
-  const newPasswordHash = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
   const token = createOpaqueToken();
 
   await prisma.$transaction([
-    // Only the newest request should be redeemable.
-    prisma.passwordChangeRequest.deleteMany({ where: { userId: user.id } }),
-    prisma.passwordChangeRequest.create({
+    // Only the newest link should be redeemable.
+    prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),
+    prisma.passwordResetToken.create({
       data: {
         userId: user.id,
         tokenHash: hashOpaqueToken(token),
-        newPasswordHash,
-        expiresAt: new Date(Date.now() + PASSWORD_CHANGE_TOKEN_TTL_MS),
+        expiresAt: new Date(Date.now() + PASSWORD_RESET_TOKEN_TTL_MS),
       },
     }),
   ]);
 
   try {
-    const { delivered } = await sendPasswordChangeEmail(user.email, token);
-
-    return {
-      message: delivered
-        ? "Verification email sent. Open the link in your inbox to finish changing your password."
-        : "Confirmation link generated, but email delivery is not configured. Check the backend console for the link.",
-      email: user.email,
-      emailSent: delivered,
-      expiresInMinutes: PASSWORD_CHANGE_TOKEN_TTL_MINUTES,
-    };
+    await sendPasswordResetEmail(user.email, token);
   } catch (error) {
-    // The password has not changed, so discard the pending request and let the
-    // user retry cleanly.
-    await prisma.passwordChangeRequest
+    // Stay generic in the response, but discard the link that never arrived.
+    console.error(
+      `Failed to send password reset email to ${user.email}:`,
+      error
+    );
+    await prisma.passwordResetToken
       .deleteMany({ where: { userId: user.id } })
       .catch(() => undefined);
-    throw error;
   }
+
+  return { message: PASSWORD_RESET_REQUEST_MESSAGE };
 }
 
 /**
- * Applies a pending password change after the user confirms the emailed link.
+ * Applies a new password using the one-time token from the reset email. Opening
+ * that link proves ownership of the address, so the account is also verified.
  */
-export async function confirmPasswordChange(token: string) {
-  const request = await prisma.passwordChangeRequest.findUnique({
+export async function resetPassword(token: string, newPassword: string) {
+  const resetToken = await prisma.passwordResetToken.findUnique({
     where: { tokenHash: hashOpaqueToken(token) },
     select: {
       userId: true,
-      newPasswordHash: true,
       expiresAt: true,
       user: { select: { isActive: true } },
     },
   });
 
-  if (!request) {
+  if (!resetToken) {
     throw new AppError(
-      "This password change link is invalid or has already been used.",
+      "This password reset link is invalid or has already been used.",
       400,
-      "INVALID_PASSWORD_CHANGE_TOKEN"
+      "INVALID_PASSWORD_RESET_TOKEN"
     );
   }
 
-  if (!request.user.isActive) {
-    await prisma.passwordChangeRequest.deleteMany({
-      where: { userId: request.userId },
+  if (!resetToken.user.isActive) {
+    await prisma.passwordResetToken.deleteMany({
+      where: { userId: resetToken.userId },
     });
     throw new AppError(
       "This account has been deactivated by an administrator.",
@@ -567,29 +522,32 @@ export async function confirmPasswordChange(token: string) {
     );
   }
 
-  if (request.expiresAt.getTime() <= Date.now()) {
-    await prisma.passwordChangeRequest.deleteMany({
-      where: { userId: request.userId },
+  if (resetToken.expiresAt.getTime() <= Date.now()) {
+    await prisma.passwordResetToken.deleteMany({
+      where: { userId: resetToken.userId },
     });
     throw new AppError(
-      "This password change link has expired. Request a new one from your profile.",
+      "This password reset link has expired. Request a new one from the login page.",
       400,
-      "EXPIRED_PASSWORD_CHANGE_TOKEN"
+      "EXPIRED_PASSWORD_RESET_TOKEN"
     );
   }
 
+  const passwordHash = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
+
   await prisma.$transaction([
     prisma.user.update({
-      where: { id: request.userId },
-      data: { passwordHash: request.newPasswordHash },
+      where: { id: resetToken.userId },
+      data: { passwordHash, isVerified: true },
     }),
-    prisma.passwordChangeRequest.deleteMany({
-      where: { userId: request.userId },
+    prisma.passwordResetToken.deleteMany({
+      where: { userId: resetToken.userId },
     }),
   ]);
+  invalidateCachedUser(resetToken.userId);
 
   return {
     message:
-      "Password updated successfully. You can now sign in with your new password.",
+      "Password reset successfully. You can now sign in with your new password.",
   };
 }

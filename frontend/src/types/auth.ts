@@ -40,13 +40,10 @@ export interface ResendVerificationResponse {
   message: string;
 }
 
-export interface PasswordChangeRequestResponse {
+export interface PasswordResetRequestResponse {
   message: string;
-  email: string;
-  emailSent: boolean;
-  expiresInMinutes: number;
 }
 
-export interface PasswordChangeConfirmResponse {
+export interface PasswordResetResponse {
   message: string;
 }

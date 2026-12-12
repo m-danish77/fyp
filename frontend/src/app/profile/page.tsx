@@ -3,23 +3,18 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { PasswordRequirements } from "@/components/PasswordRequirements";
 import { formatPKR } from "@/data/mockDashboard";
 import { ApiError } from "@/lib/api";
-import { requestPasswordChange } from "@/lib/authApi";
-import { getPasswordValidationError } from "@/lib/passwordPolicy";
 import { AccountSummary, AuthUser } from "@/types/auth";
 
 function ProfileDetailsForm({
   user,
   account,
-  token,
   updateProfile,
   logout,
 }: {
   user: AuthUser;
   account: AccountSummary | null;
-  token: string | null;
   updateProfile: (payload: { fullName: string }) => Promise<void>;
   logout: () => void;
 }) {
@@ -27,13 +22,6 @@ function ProfileDetailsForm({
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
   const [profileErr, setProfileErr] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
-
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [pwMsg, setPwMsg] = useState<string | null>(null);
-  const [pwMsgTone, setPwMsgTone] = useState<"success" | "warning">("success");
-  const [pwErr, setPwErr] = useState<string | null>(null);
-  const [savingPw, setSavingPw] = useState(false);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,42 +37,6 @@ function ProfileDetailsForm({
       );
     } finally {
       setSavingProfile(false);
-    }
-  };
-
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPwMsg(null);
-    setPwErr(null);
-
-    const passwordError = getPasswordValidationError(newPassword);
-    if (passwordError) {
-      setPwErr(passwordError);
-      return;
-    }
-
-    if (!token) {
-      setPwErr("Your session has expired. Please sign in again.");
-      return;
-    }
-
-    setSavingPw(true);
-    try {
-      const result = await requestPasswordChange(
-        token,
-        currentPassword,
-        newPassword
-      );
-      setCurrentPassword("");
-      setNewPassword("");
-      setPwMsgTone(result.emailSent ? "success" : "warning");
-      setPwMsg(result.message);
-    } catch (err) {
-      setPwErr(
-        err instanceof ApiError ? err.message : "Failed to update password."
-      );
-    } finally {
-      setSavingPw(false);
     }
   };
 
@@ -121,7 +73,7 @@ function ProfileDetailsForm({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+      <div className="max-w-xl">
         <form
           onSubmit={handleSaveProfile}
           className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
@@ -175,80 +127,13 @@ function ProfileDetailsForm({
             {savingProfile ? "Saving..." : "Save Profile"}
           </button>
         </form>
-
-        <form
-          onSubmit={handleChangePassword}
-          className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
-        >
-          <h2 className="text-base font-semibold text-slate-900">
-            Change Password
-          </h2>
-          <p className="text-xs text-slate-500">
-            For security, we will email you a confirmation link. Your password
-            changes only after you open that link.
-          </p>
-
-          {pwMsg && (
-            <p
-              className={`rounded-md px-3 py-2 text-xs ${
-                pwMsgTone === "warning"
-                  ? "bg-amber-50 text-amber-800"
-                  : "bg-emerald-50 text-emerald-700"
-              }`}
-            >
-              {pwMsg}
-            </p>
-          )}
-          {pwErr && (
-            <p className="rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-700">
-              {pwErr}
-            </p>
-          )}
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Current Password
-            </label>
-            <input
-              type="password"
-              required
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              New Password
-            </label>
-            <input
-              type="password"
-              required
-              autoComplete="new-password"
-              aria-describedby="password-requirements"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-            <PasswordRequirements password={newPassword} />
-          </div>
-
-          <button
-            type="submit"
-            disabled={savingPw}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
-          >
-            {savingPw ? "Updating..." : "Update Password"}
-          </button>
-        </form>
       </div>
     </div>
   );
 }
 
 export default function ProfilePage() {
-  const { user, account, token, isLoading, updateProfile, logout } = useAuth();
+  const { user, account, isLoading, updateProfile, logout } = useAuth();
 
   if (isLoading) {
     return (
@@ -266,8 +151,7 @@ export default function ProfilePage() {
             Sign in to view your profile
           </h1>
           <p className="mt-2 text-sm text-slate-500">
-            Manage your trader account details, password, and Rs. 1,000,000
-            virtual wallet.
+            Manage your trader account details and Rs. 1,000,000 virtual wallet.
           </p>
           <div className="mt-5 flex justify-center gap-3">
             <Link
@@ -293,7 +177,6 @@ export default function ProfilePage() {
       key={user.id}
       user={user}
       account={account}
-      token={token}
       updateProfile={updateProfile}
       logout={logout}
     />

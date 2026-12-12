@@ -1,7 +1,7 @@
 import { gmail_v1, google } from "googleapis";
 import { env, isEmailConfigured } from "../config/env";
 import { AppError } from "../utils/errors";
-import { PASSWORD_CHANGE_TOKEN_TTL_MINUTES } from "../utils/tokens";
+import { PASSWORD_RESET_TOKEN_TTL_MINUTES } from "../utils/tokens";
 
 let gmailClient: gmail_v1.Gmail | null = null;
 
@@ -33,8 +33,8 @@ export function buildEmailVerificationUrl(token: string): string {
   return `${env.appBaseUrl}/verify-email?token=${encodeURIComponent(token)}`;
 }
 
-export function buildPasswordChangeUrl(token: string): string {
-  return `${env.appBaseUrl}/confirm-password-change?token=${encodeURIComponent(token)}`;
+export function buildPasswordResetUrl(token: string): string {
+  return `${env.appBaseUrl}/reset-password?token=${encodeURIComponent(token)}`;
 }
 
 interface EmailLayoutOptions {
@@ -153,22 +153,22 @@ export async function sendVerificationEmail(
   });
 }
 
-export async function sendPasswordChangeEmail(
+export async function sendPasswordResetEmail(
   email: string,
   token: string
 ): Promise<{ delivered: boolean }> {
-  const confirmationUrl = buildPasswordChangeUrl(token);
+  const resetUrl = buildPasswordResetUrl(token);
 
   return sendTransactionalEmail({
     to: email,
-    subject: "Confirm your PSX Simulator password change",
+    subject: "Reset your PSX Simulator password",
     html: renderEmailLayout({
-      heading: "Confirm password change",
-      body: "We received a request to change the password for your PSX Simulator account. Confirm the change to activate your new password.",
-      ctaLabel: "Confirm Password Change",
-      ctaUrl: confirmationUrl,
-      footnote: `This link expires in ${PASSWORD_CHANGE_TOKEN_TTL_MINUTES} minutes. If you did not request this change, ignore this email — your current password will remain unchanged.`,
+      heading: "Reset your password",
+      body: "We received a request to reset the password for your PSX Simulator account. Open the link below to choose a new password.",
+      ctaLabel: "Reset Password",
+      ctaUrl: resetUrl,
+      footnote: `This link expires in ${PASSWORD_RESET_TOKEN_TTL_MINUTES} minutes. If you did not request this, ignore this email — your current password will remain unchanged.`,
     }),
-    devLog: `Password change confirmation link for ${email}: ${confirmationUrl}`,
+    devLog: `Password reset link for ${email}: ${resetUrl}`,
   });
 }

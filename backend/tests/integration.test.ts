@@ -35,6 +35,39 @@ async function apiJson<T = unknown>(
   return { status: res.status, data };
 }
 
+/**
+ * Requests a reset link and reads it back from the development console fallback
+ * (Gmail is not configured in the test environment).
+ */
+async function captureResetLink(email: string): Promise<string> {
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "));
+  };
+
+  try {
+    const res = await apiJson("/api/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+    assert.equal(res.status, 200);
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  const line = warnings.find((entry) =>
+    entry.includes("/reset-password?token=")
+  );
+  assert.ok(line, "reset link should be logged when email is not configured");
+
+  const url = new URL(line.slice(line.indexOf("http")));
+  const token = url.searchParams.get("token");
+  assert.ok(token);
+
+  return token;
+}
+
 describe("PSX Simulator Backend Integration Suite", () => {
   before(async () => {
     const redisReady = await initRedis();
@@ -142,44 +175,104 @@ describe("PSX Simulator Backend Integration Suite", () => {
     assert.equal(loginA.status, 200);
     const tokenA = loginA.data.token;
 
-    // Password changes require a valid current password and emailed confirmation.
-    const badCurrent = await apiJson<{ code?: string }>(
-      "/api/auth/change-password/request",
+    // Password reset is unauthenticated and never reveals whether an email exists.
+    const forgotUnknown = await apiJson<{ message: string }>(
+      "/api/auth/forgot-password",
       {
         method: "POST",
-        token: tokenA,
+        body: JSON.stringify({ email: `missing_${runId}@psxsim.local` }),
+      }
+    );
+    assert.equal(forgotUnknown.status, 200);
+    assert.match(forgotUnknown.data.message, /If an account exists/i);
+
+    const badReset = await apiJson<{ code?: string }>(
+      "/api/auth/reset-password",
+      {
+        method: "POST",
         body: JSON.stringify({
-          currentPassword: "WrongPassword123!",
-          newPassword: "NewPassword123!",
+          token: "not-a-real-token",
+          password: "NewPassword123!",
         }),
       }
     );
-    assert.equal(badCurrent.status, 400);
-    assert.equal(badCurrent.data.code, "INVALID_CURRENT_PASSWORD");
+    assert.equal(badReset.status, 400);
+    assert.equal(badReset.data.code, "INVALID_PASSWORD_RESET_TOKEN");
 
-    const unchangedPassword = await apiJson<{ code?: string }>(
-      "/api/auth/change-password/request",
+    // In test/development, the reset link is logged instead of emailed.
+    const resetTokenA = await captureResetLink(traderAEmail);
+    const resetA = await apiJson<{ message: string }>(
+      "/api/auth/reset-password",
       {
         method: "POST",
-        token: tokenA,
         body: JSON.stringify({
-          currentPassword: "Password123!",
-          newPassword: "Password123!",
+          token: resetTokenA,
+          password: "ResetPassword123!",
         }),
       }
     );
-    assert.equal(unchangedPassword.status, 400);
-    assert.equal(unchangedPassword.data.code, "PASSWORD_UNCHANGED");
+    assert.equal(resetA.status, 200);
 
-    const badConfirmation = await apiJson<{ code?: string }>(
-      "/api/auth/change-password/confirm",
+    const oldPasswordLogin = await apiJson("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: traderAEmail,
+        password: "Password123!",
+      }),
+    });
+    assert.equal(oldPasswordLogin.status, 401);
+
+    const newPasswordLogin = await apiJson<{ token: string }>(
+      "/api/auth/login",
       {
         method: "POST",
-        body: JSON.stringify({ token: "not-a-real-token" }),
+        body: JSON.stringify({
+          email: traderAEmail,
+          password: "ResetPassword123!",
+        }),
       }
     );
-    assert.equal(badConfirmation.status, 400);
-    assert.equal(badConfirmation.data.code, "INVALID_PASSWORD_CHANGE_TOKEN");
+    assert.equal(newPasswordLogin.status, 200);
+
+    const replayReset = await apiJson<{ code?: string }>(
+      "/api/auth/reset-password",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          token: resetTokenA,
+          password: "AnotherPassword123!",
+        }),
+      }
+    );
+    assert.equal(replayReset.status, 400);
+    assert.equal(replayReset.data.code, "INVALID_PASSWORD_RESET_TOKEN");
+
+    const expiredResetToken = await captureResetLink(traderAEmail);
+    await prisma.passwordResetToken.updateMany({
+      where: { userId: regA.data.user.id },
+      data: { expiresAt: new Date(Date.now() - 60_000) },
+    });
+    const expiredReset = await apiJson<{ code?: string }>(
+      "/api/auth/reset-password",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          token: expiredResetToken,
+          password: "ExpiredPassword123!",
+        }),
+      }
+    );
+    assert.equal(expiredReset.status, 400);
+    assert.equal(expiredReset.data.code, "EXPIRED_PASSWORD_RESET_TOKEN");
+
+    const stillResetPassword = await apiJson("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: traderAEmail,
+        password: "ResetPassword123!",
+      }),
+    });
+    assert.equal(stillResetPassword.status, 200);
 
     const dupReg = await apiJson("/api/auth/register", {
       method: "POST",

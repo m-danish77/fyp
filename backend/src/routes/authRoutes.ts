@@ -5,13 +5,13 @@ import { createRateLimiter } from "../middleware/rateLimit";
 import { PASSWORD_MAX_LENGTH, passwordSchema } from "../utils/passwordPolicy";
 import { verifyGoogleCredential } from "../services/googleAuthService";
 import {
-  confirmPasswordChange,
   getUserProfile,
   loginUser,
   loginWithGoogle,
   registerUser,
-  requestPasswordChange,
+  requestPasswordReset,
   resendVerificationEmail,
+  resetPassword,
   updateUserProfile,
   verifyEmailToken,
 } from "../services/authService";
@@ -48,13 +48,13 @@ const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2, "Full name must be at least 2 characters").max(100),
 });
 
-const passwordChangeRequestSchema = z.object({
-  currentPassword: z.string().min(1, "Current password is required").max(PASSWORD_MAX_LENGTH),
-  newPassword: passwordSchema,
+const forgotPasswordSchema = z.object({
+  email: z.string().trim().email("Please provide a valid email address"),
 });
 
-const passwordChangeConfirmSchema = z.object({
-  token: z.string().trim().min(1, "Password change token is required"),
+const resetPasswordSchema = z.object({
+  token: z.string().trim().min(1, "Password reset token is required"),
+  password: passwordSchema,
 });
 
 export const authRouter = Router();
@@ -155,19 +155,13 @@ async function handleProfileUpdate(
 authRouter.patch("/profile", requireAuth, handleProfileUpdate);
 
 authRouter.post(
-  "/change-password/request",
+  "/forgot-password",
   authRateLimit,
-  requireAuth,
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  async (req, res: Response, next: NextFunction) => {
     try {
-      const parsed = passwordChangeRequestSchema.parse(req.body);
-      const result = await requestPasswordChange(
-        req.user!.id,
-        parsed.currentPassword,
-        parsed.newPassword
-      );
-      // The password is only changed after the emailed link is confirmed.
-      res.status(202).json(result);
+      const parsed = forgotPasswordSchema.parse(req.body);
+      const result = await requestPasswordReset(parsed.email);
+      res.json(result);
     } catch (error) {
       next(error);
     }
@@ -175,12 +169,12 @@ authRouter.post(
 );
 
 authRouter.post(
-  "/change-password/confirm",
+  "/reset-password",
   authRateLimit,
   async (req, res: Response, next: NextFunction) => {
     try {
-      const parsed = passwordChangeConfirmSchema.parse(req.body);
-      const result = await confirmPasswordChange(parsed.token);
+      const parsed = resetPasswordSchema.parse(req.body);
+      const result = await resetPassword(parsed.token, parsed.password);
       res.json(result);
     } catch (error) {
       next(error);

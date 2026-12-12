@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { PasswordInput } from "@/components/PasswordInput";
 import { PasswordRequirements } from "@/components/PasswordRequirements";
 import { ApiError } from "@/lib/api";
 import { resendVerificationEmail } from "@/lib/authApi";
@@ -14,6 +15,7 @@ export default function RegisterPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [registered, setRegistered] = useState<RegisterResponse | null>(null);
@@ -27,6 +29,11 @@ export default function RegisterPage() {
     const passwordError = getPasswordValidationError(password);
     if (passwordError) {
       setError(passwordError);
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
       return;
     }
 
@@ -198,18 +205,38 @@ export default function RegisterPage() {
             >
               Password
             </label>
-            <input
+            <PasswordInput
               id="reg-password"
-              type="password"
               required
               autoComplete="new-password"
               aria-describedby="password-requirements"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimum 8 characters"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
             />
             <PasswordRequirements password={password} />
+          </div>
+
+          <div>
+            <label
+              htmlFor="reg-confirm-password"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              Confirm Password
+            </label>
+            <PasswordInput
+              id="reg-confirm-password"
+              required
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter your password"
+            />
+            {confirmPassword.length > 0 && confirmPassword !== password && (
+              <p className="mt-1 text-xs text-rose-600">
+                Passwords do not match.
+              </p>
+            )}
           </div>
 
           <button
