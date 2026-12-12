@@ -1,48 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { verifyEmailToken } from "@/lib/authApi";
 
 type VerificationState = "loading" | "success" | "error";
 
-export default function VerifyEmailPage() {
-  const [state, setState] = useState<VerificationState>("loading");
-  const [message, setMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get("token");
-
-    if (!token) {
-      setState("error");
-      setMessage("This verification link is missing its token.");
-      return;
-    }
-
-    let active = true;
-
-    verifyEmailToken(token)
-      .then((result) => {
-        if (!active) return;
-        setState("success");
-        setMessage(result.message);
-      })
-      .catch((error) => {
-        if (!active) return;
-        setState("error");
-        setMessage(
-          error instanceof ApiError
-            ? error.message
-            : "Unable to verify this email address. Please try again."
-        );
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
+function VerificationCard({
+  state,
+  message,
+}: {
+  state: VerificationState;
+  message: string | null;
+}) {
   return (
     <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-12">
       <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-xs sm:p-8">
@@ -89,5 +61,55 @@ export default function VerifyEmailPage() {
         )}
       </div>
     </div>
+  );
+}
+
+function VerifyEmailContent() {
+  const token = useSearchParams().get("token");
+  const [state, setState] = useState<VerificationState>("loading");
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+
+    let active = true;
+
+    verifyEmailToken(token)
+      .then((result) => {
+        if (!active) return;
+        setState("success");
+        setMessage(result.message);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setState("error");
+        setMessage(
+          error instanceof ApiError
+            ? error.message
+            : "Unable to verify this email address. Please try again."
+        );
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  // A link without a token never reaches the API; show the error directly.
+  return token ? (
+    <VerificationCard state={state} message={message} />
+  ) : (
+    <VerificationCard
+      state="error"
+      message="This verification link is missing its token."
+    />
+  );
+}
+
+export default function VerifyEmailPage() {
+  return (
+    <Suspense fallback={<VerificationCard state="loading" message={null} />}>
+      <VerifyEmailContent />
+    </Suspense>
   );
 }
