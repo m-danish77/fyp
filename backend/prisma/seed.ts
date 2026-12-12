@@ -384,6 +384,7 @@ async function main() {
           fullName: "Platform Administrator",
           role: UserRole.ADMIN,
           isActive: true,
+          isVerified: true,
         },
       });
 

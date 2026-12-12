@@ -1,14 +1,27 @@
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { Prisma, TransactionType } from "@prisma/client";
+import { env, isEmailConfigured } from "../config/env";
 import { prisma } from "../lib/prisma";
 import { invalidateCachedUser } from "../lib/userCache";
 import { AppError } from "../utils/errors";
-import { signAccessToken } from "../utils/jwt";
+import {
+  signAccessToken,
+  signEmailVerificationToken,
+  verifyEmailVerificationToken,
+} from "../utils/jwt";
+import { sendVerificationEmail } from "./emailService";
 import type { GoogleProfile } from "./googleAuthService";
 
 export const STARTING_VIRTUAL_BALANCE = new Prisma.Decimal("1000000.00");
 const BCRYPT_SALT_ROUNDS = 10;
+
+/** Shared user projection so profile-shaped responses stay consistent. */
+const USER_ACCOUNT_INCLUDE = {
+  account: {
+    select: { id: true, balance: true, currency: true },
+  },
+} satisfies Prisma.UserInclude;
 
 interface RegisterInput {
   fullName: string;
@@ -62,6 +75,7 @@ async function createTraderAccount(input: {
   passwordHash: string;
   fullName: string;
   googleId?: string;
+  isVerified?: boolean;
 }) {
   return prisma.$transaction(async (tx) => {
     const user = await tx.user.create({
@@ -69,6 +83,7 @@ async function createTraderAccount(input: {
         email: input.email,
         passwordHash: input.passwordHash,
         fullName: input.fullName,
+        isVerified: input.isVerified ?? false,
         ...(input.googleId ? { googleId: input.googleId } : {}),
       },
     });
@@ -98,6 +113,24 @@ async function createTraderAccount(input: {
 }
 
 /**
+ * Signs a fresh verification token and attempts delivery. Email failures never
+ * fail registration; the user can request a new link from the login page.
+ */
+async function sendVerificationEmailSafely(
+  userId: string,
+  email: string
+): Promise<boolean> {
+  try {
+    const token = signEmailVerificationToken(userId);
+    const { delivered } = await sendVerificationEmail(email, token);
+    return delivered;
+  } catch (error) {
+    console.error(`Failed to send verification email to ${email}:`, error);
+    return false;
+  }
+}
+
+/**
  * Creates a new trader account along with a Rs. 1,000,000 virtual wallet and
  * initial ledger credit transaction inside a single atomic database transaction.
  */
@@ -113,21 +146,50 @@ export async function registerUser(input: RegisterInput) {
     throw new AppError("An account with this email already exists.", 409);
   }
 
-  const passwordHash = await bcrypt.hash(input.password, BCRYPT_SALT_ROUNDS);
-  const created = await createTraderAccount({
-    email: normalizedEmail,
-    passwordHash,
-    fullName: input.fullName.trim(),
-  });
+  if (env.nodeEnv === "production" && !isEmailConfigured()) {
+    throw new AppError(
+      "Account registration is temporarily unavailable because email delivery is not configured.",
+      503
+    );
+  }
 
-  const token = signAccessToken({
-    sub: created.id,
-    email: created.email,
-    role: created.role,
-  });
+  const passwordHash = await bcrypt.hash(input.password, BCRYPT_SALT_ROUNDS);
+
+  let created;
+  try {
+    created = await createTraderAccount({
+      email: normalizedEmail,
+      passwordHash,
+      fullName: input.fullName.trim(),
+    });
+  } catch (error) {
+    // Two concurrent registrations can pass the pre-check above; the unique
+    // constraint is the real guard, so surface it as a normal conflict.
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      throw new AppError(
+        "An account with this email already exists.",
+        409,
+        "EMAIL_ALREADY_EXISTS"
+      );
+    }
+    throw error;
+  }
+
+  const verificationEmailSent = await sendVerificationEmailSafely(
+    created.id,
+    created.email
+  );
 
   return {
-    token,
+    message: verificationEmailSent
+      ? "Account created. Please check your email and verify your address before signing in."
+      : "Account created, but the verification email could not be sent. Use the resend option on the login page.",
+    email: created.email,
+    verificationEmailSent,
+    verificationExpiresIn: env.emailVerificationExpiry,
     ...formatSafeUser(created),
   };
 }
@@ -140,11 +202,7 @@ export async function loginUser(input: LoginInput) {
 
   const user = await prisma.user.findUnique({
     where: { email: normalizedEmail },
-    include: {
-      account: {
-        select: { id: true, balance: true, currency: true },
-      },
-    },
+    include: USER_ACCOUNT_INCLUDE,
   });
 
   if (!user) {
@@ -158,6 +216,14 @@ export async function loginUser(input: LoginInput) {
   const passwordValid = await bcrypt.compare(input.password, user.passwordHash);
   if (!passwordValid) {
     throw new AppError("Invalid email or password.", 401);
+  }
+
+  if (!user.isVerified) {
+    throw new AppError(
+      "Please verify your email before signing in. Check your inbox for the verification link.",
+      403,
+      "EMAIL_NOT_VERIFIED"
+    );
   }
 
   const token = signAccessToken({
@@ -189,21 +255,13 @@ export async function loginWithGoogle(profile: GoogleProfile) {
 
   let user = await prisma.user.findUnique({
     where: { googleId: profile.googleId },
-    include: {
-      account: {
-        select: { id: true, balance: true, currency: true },
-      },
-    },
+    include: USER_ACCOUNT_INCLUDE,
   });
 
   if (!user) {
     const emailUser = await prisma.user.findUnique({
       where: { email: normalizedEmail },
-      include: {
-        account: {
-          select: { id: true, balance: true, currency: true },
-        },
-      },
+      include: USER_ACCOUNT_INCLUDE,
     });
 
     if (emailUser) {
@@ -216,12 +274,8 @@ export async function loginWithGoogle(profile: GoogleProfile) {
 
       user = await prisma.user.update({
         where: { id: emailUser.id },
-        data: { googleId: profile.googleId },
-        include: {
-          account: {
-            select: { id: true, balance: true, currency: true },
-          },
-        },
+        data: { googleId: profile.googleId, isVerified: true },
+        include: USER_ACCOUNT_INCLUDE,
       });
     } else {
       // Google-only accounts still need a password hash column value. Store a
@@ -236,8 +290,20 @@ export async function loginWithGoogle(profile: GoogleProfile) {
         passwordHash,
         fullName: profile.fullName,
         googleId: profile.googleId,
+        isVerified: true,
       });
     }
+  }
+
+  // A Google sign-in proves ownership of the email address, so it also clears
+  // any pending email verification on an existing account.
+  if (!user.isVerified) {
+    user = await prisma.user.update({
+      where: { id: user.id },
+      data: { isVerified: true },
+      include: USER_ACCOUNT_INCLUDE,
+    });
+    invalidateCachedUser(user.id);
   }
 
   if (!user.isActive) {
@@ -260,16 +326,86 @@ export async function loginWithGoogle(profile: GoogleProfile) {
 }
 
 /**
+ * Marks a user's email address as verified using a signed link token.
+ */
+export async function verifyEmailToken(token: string) {
+  let payload;
+  try {
+    payload = verifyEmailVerificationToken(token);
+  } catch (error) {
+    if (error instanceof Error && error.name === "TokenExpiredError") {
+      throw new AppError(
+        "This verification link has expired. Request a new one from the login page.",
+        400
+      );
+    }
+    throw new AppError("This verification link is invalid.", 400);
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: payload.sub },
+    select: { id: true, email: true, isVerified: true, isActive: true },
+  });
+
+  if (!user) {
+    throw new AppError("This verification link is no longer valid.", 404);
+  }
+
+  if (!user.isActive) {
+    throw new AppError(
+      "This account has been deactivated by an administrator.",
+      403
+    );
+  }
+
+  if (user.isVerified) {
+    return {
+      message: "Email is already verified. You can sign in.",
+      email: user.email,
+    };
+  }
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { isVerified: true },
+  });
+  invalidateCachedUser(user.id);
+
+  return {
+    message: "Email verified successfully. You can now sign in.",
+    email: user.email,
+  };
+}
+
+/**
+ * Re-sends a verification link without revealing whether the email is
+ * registered. Already-verified and inactive accounts are ignored.
+ */
+export async function resendVerificationEmail(rawEmail: string) {
+  const email = rawEmail.trim().toLowerCase();
+
+  const user = await prisma.user.findUnique({
+    where: { email },
+    select: { id: true, email: true, isVerified: true, isActive: true },
+  });
+
+  if (user && user.isActive && !user.isVerified) {
+    await sendVerificationEmailSafely(user.id, user.email);
+  }
+
+  return {
+    message:
+      "If an unverified account exists for that email, a new verification link has been sent.",
+  };
+}
+
+/**
  * Fetches the authenticated user's profile and virtual account summary.
  */
 export async function getUserProfile(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    include: {
-      account: {
-        select: { id: true, balance: true, currency: true },
-      },
-    },
+    include: USER_ACCOUNT_INCLUDE,
   });
 
   if (!user) {
@@ -291,11 +427,7 @@ export async function updateUserProfile(
     data: {
       fullName: input.fullName.trim(),
     },
-    include: {
-      account: {
-        select: { id: true, balance: true, currency: true },
-      },
-    },
+    include: USER_ACCOUNT_INCLUDE,
   });
 
   invalidateCachedUser(userId);

@@ -6,7 +6,12 @@ import { buildSimulatedIndices } from "../src/services/marketSimulator";
 import { isOrderImmediatelyExecutable } from "../src/services/tradingEngine";
 import { createRateLimiter } from "../src/middleware/rateLimit";
 import { AppError } from "../src/utils/errors";
-import { signAccessToken, verifyAccessToken } from "../src/utils/jwt";
+import {
+  signAccessToken,
+  signEmailVerificationToken,
+  verifyAccessToken,
+  verifyEmailVerificationToken,
+} from "../src/utils/jwt";
 import { passwordSchema } from "../src/utils/passwordPolicy";
 
 describe("Trading Engine Unit Tests", () => {
@@ -129,10 +134,31 @@ describe("Auth JWT & Error Utilities", () => {
     assert.throws(() => verifyAccessToken(`${token}tampered`));
   });
 
-  it("creates AppError with statusCode", () => {
-    const err = new AppError("Insufficient buying power", 400);
-    assert.equal(err.statusCode, 400);
-    assert.equal(err.message, "Insufficient buying power");
+  it("rejects verification tokens as access tokens and vice versa", () => {
+    const accessToken = signAccessToken({
+      sub: "user_123",
+      email: "trader@example.com",
+      role: UserRole.TRADER,
+    });
+    const verificationToken = signEmailVerificationToken("user_123");
+
+    const payload = verifyEmailVerificationToken(verificationToken);
+    assert.equal(payload.sub, "user_123");
+    assert.equal(payload.type, "email_verification");
+
+    assert.throws(() => verifyAccessToken(verificationToken));
+    assert.throws(() => verifyEmailVerificationToken(accessToken));
+  });
+
+  it("creates AppError with statusCode and optional code", () => {
+    const err = new AppError(
+      "Please verify your email before signing in.",
+      403,
+      "EMAIL_NOT_VERIFIED"
+    );
+    assert.equal(err.statusCode, 403);
+    assert.equal(err.code, "EMAIL_NOT_VERIFIED");
+    assert.equal(err.message, "Please verify your email before signing in.");
     assert.ok(err instanceof Error);
   });
 

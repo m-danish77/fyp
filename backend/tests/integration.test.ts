@@ -101,9 +101,9 @@ describe("PSX Simulator Backend Integration Suite", () => {
     assert.equal(unauthMe.status, 401);
 
     const regA = await apiJson<{
-      token: string;
       user: { id: string; role: string };
       account: { balance: number };
+      verificationEmailSent: boolean;
     }>("/api/auth/register", {
       method: "POST",
       body: JSON.stringify({
@@ -116,7 +116,31 @@ describe("PSX Simulator Backend Integration Suite", () => {
     assert.equal(regA.data.user.role, "TRADER");
     assert.equal(regA.data.account.balance, 1000000);
     createdUserIds.push(regA.data.user.id);
-    const tokenA = regA.data.token;
+
+    // Unverified accounts cannot sign in.
+    const unverifiedLoginA = await apiJson<{ code?: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: traderAEmail,
+        password: "Password123!",
+      }),
+    });
+    assert.equal(unverifiedLoginA.status, 403);
+    assert.equal(unverifiedLoginA.data.code, "EMAIL_NOT_VERIFIED");
+
+    await prisma.user.update({
+      where: { id: regA.data.user.id },
+      data: { isVerified: true },
+    });
+    const loginA = await apiJson<{ token: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: traderAEmail,
+        password: "Password123!",
+      }),
+    });
+    assert.equal(loginA.status, 200);
+    const tokenA = loginA.data.token;
 
     const dupReg = await apiJson("/api/auth/register", {
       method: "POST",
@@ -164,7 +188,6 @@ describe("PSX Simulator Backend Integration Suite", () => {
 
     // 4. Register Trader B for clean Trading + Portfolio math verification
     const regB = await apiJson<{
-      token: string;
       user: { id: string };
       account: { balance: number };
     }>("/api/auth/register", {
@@ -177,7 +200,19 @@ describe("PSX Simulator Backend Integration Suite", () => {
     });
     assert.equal(regB.status, 201);
     createdUserIds.push(regB.data.user.id);
-    const tokenB = regB.data.token;
+    await prisma.user.update({
+      where: { id: regB.data.user.id },
+      data: { isVerified: true },
+    });
+    const loginB = await apiJson<{ token: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: traderBEmail,
+        password: "Password123!",
+      }),
+    });
+    assert.equal(loginB.status, 200);
+    const tokenB = loginB.data.token;
 
     // 5. Ensure seeded OGDC & Order Book work
     const ogdcRes = await apiJson<{ stock: { symbol: string; price: number } }>(
@@ -241,12 +276,17 @@ describe("PSX Simulator Backend Integration Suite", () => {
     assert.equal(cancelRes.status, 200);
 
     // 6. Trading & Portfolio Calculations on a controlled Admin-created stock
+    const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@psxsim.test";
+    await prisma.user.updateMany({
+      where: { email: adminEmail, isVerified: false },
+      data: { isVerified: true },
+    });
     const adminLogin = await apiJson<{ token: string; user: { role: string } }>(
       "/api/auth/login",
       {
         method: "POST",
         body: JSON.stringify({
-          email: process.env.SEED_ADMIN_EMAIL ?? "admin@psxsim.test",
+          email: adminEmail,
           password: process.env.SEED_ADMIN_PASSWORD ?? "Admin@123456",
         }),
       }

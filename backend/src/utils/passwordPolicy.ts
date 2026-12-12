@@ -8,7 +8,8 @@ export const PASSWORD_POLICY_MESSAGE =
 
 /**
  * Single source of truth for password strength on the API.
- * Applied to registration, login, and password changes.
+ * Applied to registration and password changes, but not to sign-in, so that
+ * policy changes never lock existing accounts out.
  */
 export const passwordSchema = z
   .string()

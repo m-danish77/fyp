@@ -3,11 +3,13 @@ export const API_BASE_URL =
 
 export class ApiError extends Error {
   public readonly status: number;
+  public readonly code?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -28,9 +30,11 @@ export async function apiFetch<T>(
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    const payload = data as { error?: string; code?: string };
     throw new ApiError(
-      (data as { error?: string }).error ?? "Request failed",
-      response.status
+      payload.error ?? "Request failed",
+      response.status,
+      payload.code
     );
   }
 

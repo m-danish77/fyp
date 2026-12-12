@@ -1,0 +1,25 @@
+import { apiFetch } from "./api";
+import type {
+  ResendVerificationResponse,
+  VerifyEmailResponse,
+} from "@/types/auth";
+
+/**
+ * Requests a new verification link for an email address. The API always returns
+ * a generic message so the endpoint cannot be used to probe registered emails.
+ */
+export function resendVerificationEmail(email: string) {
+  return apiFetch<ResendVerificationResponse>("/api/auth/resend-verification", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+/**
+ * Confirms an email address using the token from a verification link.
+ */
+export function verifyEmailToken(token: string) {
+  return apiFetch<VerifyEmailResponse>(
+    `/api/auth/verify-email?token=${encodeURIComponent(token)}`
+  );
+}

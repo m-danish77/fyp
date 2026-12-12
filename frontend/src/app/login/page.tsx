@@ -5,10 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
-import {
-  PASSWORD_POLICY_SUMMARY,
-  getPasswordValidationError,
-} from "@/lib/passwordPolicy";
+import { resendVerificationEmail } from "@/lib/authApi";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -16,30 +13,55 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [resending, setResending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-
-    const passwordError = getPasswordValidationError(password);
-    if (passwordError) {
-      setError(passwordError);
-      return;
-    }
+    setNotice(null);
+    setNeedsVerification(false);
 
     setSubmitting(true);
     try {
       await login({ email, password });
       router.push("/");
     } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.message);
+        setNeedsVerification(err.code === "EMAIL_NOT_VERIFIED");
+      } else {
+        setError(
+          "Unable to sign in. Please ensure the backend server is running."
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (!email.trim()) {
+      setError("Enter your email address first.");
+      return;
+    }
+
+    setResending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await resendVerificationEmail(email);
+      setNotice(result.message);
+    } catch (err) {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Unable to sign in. Please ensure the backend server is running."
+          : "Unable to resend the verification email. Please try again."
       );
     } finally {
-      setSubmitting(false);
+      setResending(false);
     }
   };
 
@@ -58,10 +80,27 @@ export default function LoginPage() {
           </p>
         </div>
 
+        {notice && (
+          <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+            {notice}
+          </div>
+        )}
+
         {error && (
           <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
             {error}
           </div>
+        )}
+
+        {needsVerification && (
+          <button
+            type="button"
+            onClick={handleResend}
+            disabled={resending}
+            className="mb-4 w-full rounded-lg border border-slate-300 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
+          >
+            {resending ? "Sending..." : "Resend verification email"}
+          </button>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -95,18 +134,11 @@ export default function LoginPage() {
               type="password"
               required
               autoComplete="current-password"
-              aria-describedby="login-password-hint"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
             />
-            <p
-              id="login-password-hint"
-              className="mt-1 text-[11px] text-slate-500"
-            >
-              {PASSWORD_POLICY_SUMMARY}
-            </p>
           </div>
 
           <button

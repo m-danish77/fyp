@@ -23,3 +23,19 @@ export interface AuthProfileResponse {
 export interface AuthResponse extends AuthProfileResponse {
   token: string;
 }
+
+export interface RegisterResponse extends AuthProfileResponse {
+  message: string;
+  email: string;
+  verificationEmailSent: boolean;
+  verificationExpiresIn: string;
+}
+
+export interface VerifyEmailResponse {
+  message: string;
+  email: string;
+}
+
+export interface ResendVerificationResponse {
+  message: string;
+}

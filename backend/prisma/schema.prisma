@@ -52,6 +52,7 @@ model User {
   passwordHash String   @map("password_hash")
   googleId     String?  @unique @map("google_id")
   fullName     String   @map("full_name")
+  isVerified   Boolean  @default(false) @map("is_verified")
   role         UserRole @default(TRADER)
   isActive     Boolean  @default(true) @map("is_active")
   createdAt    DateTime @default(now()) @map("created_at")

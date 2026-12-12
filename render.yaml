@@ -24,6 +24,16 @@ services:
         generateValue: true
       - key: JWT_EXPIRES_IN
         value: 7d
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
+        sync: false
+      - key: GMAIL_USER
+        sync: false
+      - key: VERIFICATION_TOKEN_EXPIRY
+        value: 1h
       - key: DISABLE_REDIS
         value: "true"
       - key: DISABLE_MARKET_SIMULATOR

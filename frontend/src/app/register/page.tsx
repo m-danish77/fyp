@@ -1,21 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { PasswordRequirements } from "@/components/PasswordRequirements";
 import { ApiError } from "@/lib/api";
+import { resendVerificationEmail } from "@/lib/authApi";
 import { getPasswordValidationError } from "@/lib/passwordPolicy";
+import type { RegisterResponse } from "@/types/auth";
 
 export default function RegisterPage() {
-  const router = useRouter();
   const { register } = useAuth();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [registered, setRegistered] = useState<RegisterResponse | null>(null);
+  const [resending, setResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,12 +32,12 @@ export default function RegisterPage() {
 
     setSubmitting(true);
     try {
-      await register({
+      const result = await register({
         fullName,
         email,
         password,
       });
-      router.push("/");
+      setRegistered(result);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -45,6 +48,85 @@ export default function RegisterPage() {
       setSubmitting(false);
     }
   };
+
+  const handleResend = async () => {
+    if (!registered) return;
+    setResending(true);
+    setResendMessage(null);
+    try {
+      const result = await resendVerificationEmail(registered.email);
+      setResendMessage(result.message);
+    } catch (err) {
+      setResendMessage(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to resend the verification email. Please try again."
+      );
+    } finally {
+      setResending(false);
+    }
+  };
+
+  if (registered) {
+    return (
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-10">
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+          <div className="mb-5 text-center">
+            <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-emerald-600 text-lg text-white">
+              ✉
+            </div>
+            <h1 className="text-xl font-bold text-slate-900">
+              Check your email
+            </h1>
+            <p className="mt-2 text-sm text-slate-600">
+              We sent a verification link to{" "}
+              <span className="font-semibold text-slate-900">
+                {registered.email}
+              </span>
+              . Click it to activate your account before signing in.
+            </p>
+          </div>
+
+          {!registered.verificationEmailSent && (
+            <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              The email could not be sent automatically. Use the resend button
+              below.
+            </div>
+          )}
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+            The link expires in {registered.verificationExpiresIn}. If you do not
+            see the email, check your spam folder.
+          </div>
+
+          {resendMessage && (
+            <p className="mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+              {resendMessage}
+            </p>
+          )}
+
+          <button
+            type="button"
+            onClick={handleResend}
+            disabled={resending}
+            className="mt-4 w-full rounded-lg border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
+          >
+            {resending ? "Sending..." : "Resend verification email"}
+          </button>
+
+          <p className="mt-5 text-center text-sm text-slate-500">
+            Already verified?{" "}
+            <Link
+              href="/login"
+              className="font-semibold text-blue-600 hover:text-blue-700"
+            >
+              Sign in
+            </Link>
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-10">

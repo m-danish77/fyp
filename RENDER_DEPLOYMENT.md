@@ -78,10 +78,20 @@ Enter these under the Render service's **Environment** tab.
 | `DIRECT_URL` | Yes | Neon **direct** URL; secret |
 | `JWT_SECRET` | Yes | Long random secret; secret |
 | `JWT_EXPIRES_IN` | Yes | `7d` |
+| `GMAIL_CLIENT_ID` | Yes | Google OAuth2 client ID for the sender account; secret |
+| `GMAIL_CLIENT_SECRET` | Yes | Google OAuth2 client secret; secret |
+| `GMAIL_REFRESH_TOKEN` | Yes | OAuth2 refresh token for the sender account; secret |
+| `GMAIL_USER` | Yes | Sender Gmail address (must match the refresh token account) |
+| `VERIFICATION_TOKEN_EXPIRY` | No | Defaults to `1h` |
+| `APP_BASE_URL` | No | Public frontend URL for verification links; defaults to the first `FRONTEND_URL` |
 | `DISABLE_REDIS` | Yes | `true` |
 | `DISABLE_MARKET_SIMULATOR` | Yes | `false` on Render |
 | `MARKET_TICK_INTERVAL_MS` | Yes | `15000` |
 | `GOOGLE_CLIENT_ID` | Optional | Only if Google sign-in is used |
+
+If any of the four `GMAIL_*` variables is missing, the API still boots and
+existing users can sign in, but new account registration is disabled with a
+`503` until email delivery is configured.
 
 `FRONTEND_URL` may contain a comma-separated allowlist, for example:
 

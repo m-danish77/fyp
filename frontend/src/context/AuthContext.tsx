@@ -13,6 +13,7 @@ import {
   AuthProfileResponse,
   AuthResponse,
   AuthUser,
+  RegisterResponse,
 } from "@/types/auth";
 
 const TOKEN_STORAGE_KEY = "psx_sim_token";
@@ -34,7 +35,7 @@ interface AuthContextValue {
   token: string | null;
   isLoading: boolean;
   login: (payload: LoginPayload) => Promise<void>;
-  register: (payload: RegisterPayload) => Promise<void>;
+  register: (payload: RegisterPayload) => Promise<RegisterResponse>;
   logout: () => void;
   refreshProfile: () => Promise<void>;
   updateProfile: (payload: { fullName: string }) => Promise<void>;
@@ -111,13 +112,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const register = useCallback(
     async (payload: RegisterPayload) => {
-      const res = await apiFetch<AuthResponse>("/api/auth/register", {
+      return apiFetch<RegisterResponse>("/api/auth/register", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      applyAuth(res);
     },
-    [applyAuth]
+    []
   );
 
   const logout = useCallback(() => {
