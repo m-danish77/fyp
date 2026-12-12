@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Suspense } from "react";
 import { AppNavbar } from "@/components/AppNavbar";
+import { SessionRestoreIndicator } from "@/components/SessionRestoreIndicator";
 import { AuthProvider } from "@/context/AuthContext";
 import { RealtimeProvider } from "@/context/RealtimeContext";
 import "./globals.css";
@@ -42,6 +43,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             >
               <AppNavbar />
             </Suspense>
+            <SessionRestoreIndicator />
             <div className="flex flex-1 flex-col">{children}</div>
           </RealtimeProvider>
         </AuthProvider>
