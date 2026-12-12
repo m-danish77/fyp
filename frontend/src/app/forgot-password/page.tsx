@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { requestPasswordReset } from "@/lib/authApi";
+import { subscribeToAuthEvents } from "@/lib/authEvents";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -11,6 +12,15 @@ export default function ForgotPasswordPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [resetElsewhere, setResetElsewhere] = useState(false);
+
+  useEffect(
+    () =>
+      subscribeToAuthEvents((event) => {
+        if (event === "password-reset") setResetElsewhere(true);
+      }),
+    []
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,34 +54,45 @@ export default function ForgotPasswordPage() {
         {submittedEmail ? (
           <>
             <div className="mb-5 text-center">
-              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-blue-600 text-lg text-white">
-                ✉
+              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-emerald-600 text-lg text-white">
+                {resetElsewhere ? "✓" : "✉"}
               </div>
               <h1 className="text-xl font-bold text-slate-900">
-                Check your email
+                {resetElsewhere ? "Password reset" : "Check your email"}
               </h1>
-              <p className="mt-2 text-sm text-slate-600">
-                {message}
-              </p>
-              <p className="mt-2 text-sm text-slate-600">
-                If an account exists for{" "}
-                <span className="font-semibold text-slate-900">
-                  {submittedEmail}
-                </span>
-                , open the link in that inbox to choose a new password.
-              </p>
+              {resetElsewhere ? (
+                <p className="mt-2 text-sm text-slate-600">
+                  Your password was reset in another tab. Sign in with your new
+                  password.
+                </p>
+              ) : (
+                <>
+                  <p className="mt-2 text-sm text-slate-600">{message}</p>
+                  <p className="mt-2 text-sm text-slate-600">
+                    If an account exists for{" "}
+                    <span className="font-semibold text-slate-900">
+                      {submittedEmail}
+                    </span>
+                    , open the link in that inbox to choose a new password.
+                  </p>
+                </>
+              )}
             </div>
 
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-              The link expires in 30 minutes. If you do not see the email, check
-              your spam folder.
-            </div>
+            {!resetElsewhere && (
+              <>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                  The link expires in 30 minutes. If you do not see the email,
+                  check your spam or junk folder.
+                </div>
 
-            {process.env.NODE_ENV !== "production" && (
-              <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                Running locally without Gmail configured? The reset link is
-                printed in the backend console.
-              </p>
+                {process.env.NODE_ENV !== "production" && (
+                  <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    Running locally without Gmail configured? The reset link is
+                    printed in the backend console.
+                  </p>
+                )}
+              </>
             )}
 
             <div className="mt-5 space-y-3">

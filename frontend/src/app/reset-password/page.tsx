@@ -5,8 +5,10 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { PasswordInput } from "@/components/PasswordInput";
 import { PasswordRequirements } from "@/components/PasswordRequirements";
+import { useAutoCloseTab } from "@/hooks/useAutoCloseTab";
 import { ApiError } from "@/lib/api";
 import { resetPassword } from "@/lib/authApi";
+import { publishAuthEvent } from "@/lib/authEvents";
 import { getPasswordValidationError } from "@/lib/passwordPolicy";
 
 function ResetPasswordCard({
@@ -31,6 +33,9 @@ function ResetPasswordCard({
               This password reset link is missing its token. Request a new link
               from the sign-in page.
             </p>
+            <p className="mt-2 text-center text-xs text-slate-500">
+              If you do not see the new email, check your spam or junk folder.
+            </p>
             <Link
               href="/forgot-password"
               className="mt-6 block w-full rounded-lg bg-blue-600 py-2.5 text-center text-sm font-semibold text-white transition-colors hover:bg-blue-700"
@@ -53,6 +58,8 @@ function ResetPasswordContent() {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const { secondsLeft, closeBlocked, start, keepOpen, closeNow } =
+    useAutoCloseTab();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,6 +82,8 @@ function ResetPasswordContent() {
       setSuccessMessage(result.message);
       setPassword("");
       setConfirmPassword("");
+      publishAuthEvent("password-reset");
+      start();
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -104,6 +113,38 @@ function ResetPasswordContent() {
         >
           Go to sign in
         </Link>
+
+        {secondsLeft !== null && (
+          <p className="mt-4 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            This tab will close automatically in {secondsLeft} second
+            {secondsLeft === 1 ? "" : "s"}.{" "}
+            <button
+              type="button"
+              onClick={keepOpen}
+              className="font-semibold text-blue-600 hover:text-blue-700"
+            >
+              Keep it open
+            </button>
+          </p>
+        )}
+
+        {closeBlocked && (
+          <p className="mt-4 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            Your browser blocked automatic closing.{" "}
+            <button
+              type="button"
+              onClick={closeNow}
+              className="font-semibold underline"
+            >
+              Close this tab
+            </button>{" "}
+            or{" "}
+            <Link href="/login" className="font-semibold underline">
+              continue to sign in
+            </Link>
+            .
+          </p>
+        )}
       </ResetPasswordCard>
     );
   }

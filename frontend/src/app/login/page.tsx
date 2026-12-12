@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { PasswordInput } from "@/components/PasswordInput";
 import { ApiError } from "@/lib/api";
 import { resendVerificationEmail } from "@/lib/authApi";
+import { subscribeToAuthEvents } from "@/lib/authEvents";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -18,6 +19,20 @@ export default function LoginPage() {
   const [needsVerification, setNeedsVerification] = useState(false);
   const [resending, setResending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(
+    () =>
+      subscribeToAuthEvents((event) => {
+        setError(null);
+        setNeedsVerification(false);
+        setNotice(
+          event === "email-verified"
+            ? "Your email was verified in another tab. Sign in with your password."
+            : "Your password was reset in another tab. Sign in with your new password."
+        );
+      }),
+    []
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

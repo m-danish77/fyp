@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
+import { useAutoCloseTab } from "@/hooks/useAutoCloseTab";
 import { ApiError } from "@/lib/api";
+import { publishAuthEvent } from "@/lib/authEvents";
 import { verifyEmailToken } from "@/lib/authApi";
 
 type VerificationState = "loading" | "success" | "error";
@@ -11,9 +13,17 @@ type VerificationState = "loading" | "success" | "error";
 function VerificationCard({
   state,
   message,
+  secondsLeft = null,
+  closeBlocked = false,
+  onKeepOpen,
+  onCloseNow,
 }: {
   state: VerificationState;
   message: string | null;
+  secondsLeft?: number | null;
+  closeBlocked?: boolean;
+  onKeepOpen?: () => void;
+  onCloseNow?: () => void;
 }) {
   return (
     <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-12">
@@ -53,10 +63,38 @@ function VerificationCard({
           </Link>
         )}
 
+        {state === "success" && secondsLeft !== null && (
+          <p className="mt-4 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            This tab will close automatically in {secondsLeft} second
+            {secondsLeft === 1 ? "" : "s"}.{" "}
+            <button
+              type="button"
+              onClick={onKeepOpen}
+              className="font-semibold text-blue-600 hover:text-blue-700"
+            >
+              Keep it open
+            </button>
+          </p>
+        )}
+
+        {state === "success" && closeBlocked && (
+          <p className="mt-4 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            Your browser blocked automatic closing.{" "}
+            <button
+              type="button"
+              onClick={onCloseNow}
+              className="font-semibold underline"
+            >
+              Close this tab
+            </button>
+          </p>
+        )}
+
         {state === "error" && (
           <p className="mt-4 text-xs text-slate-500">
             Open the login page and use “Resend verification email” to request a
-            fresh link.
+            fresh link. If the new email does not arrive, check your spam or junk
+            folder.
           </p>
         )}
       </div>
@@ -68,6 +106,8 @@ function VerifyEmailContent() {
   const token = useSearchParams().get("token");
   const [state, setState] = useState<VerificationState>("loading");
   const [message, setMessage] = useState<string | null>(null);
+  const { secondsLeft, closeBlocked, start, keepOpen, closeNow } =
+    useAutoCloseTab();
 
   useEffect(() => {
     if (!token) return;
@@ -79,6 +119,8 @@ function VerifyEmailContent() {
         if (!active) return;
         setState("success");
         setMessage(result.message);
+        publishAuthEvent("email-verified");
+        start();
       })
       .catch((error) => {
         if (!active) return;
@@ -93,11 +135,18 @@ function VerifyEmailContent() {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, start]);
 
   // A link without a token never reaches the API; show the error directly.
   return token ? (
-    <VerificationCard state={state} message={message} />
+    <VerificationCard
+      state={state}
+      message={message}
+      secondsLeft={secondsLeft}
+      closeBlocked={closeBlocked}
+      onKeepOpen={keepOpen}
+      onCloseNow={closeNow}
+    />
   ) : (
     <VerificationCard
       state="error"

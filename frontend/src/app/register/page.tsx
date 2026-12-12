@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { PasswordInput } from "@/components/PasswordInput";
 import { PasswordRequirements } from "@/components/PasswordRequirements";
 import { ApiError } from "@/lib/api";
 import { resendVerificationEmail } from "@/lib/authApi";
+import { subscribeToAuthEvents } from "@/lib/authEvents";
 import { getPasswordValidationError } from "@/lib/passwordPolicy";
 import type { RegisterResponse } from "@/types/auth";
 
@@ -21,6 +22,15 @@ export default function RegisterPage() {
   const [registered, setRegistered] = useState<RegisterResponse | null>(null);
   const [resending, setResending] = useState(false);
   const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [verifiedElsewhere, setVerifiedElsewhere] = useState(false);
+
+  useEffect(
+    () =>
+      subscribeToAuthEvents((event) => {
+        if (event === "email-verified") setVerifiedElsewhere(true);
+      }),
+    []
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,49 +90,64 @@ export default function RegisterPage() {
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
           <div className="mb-5 text-center">
             <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-emerald-600 text-lg text-white">
-              ✉
+              {verifiedElsewhere ? "✓" : "✉"}
             </div>
             <h1 className="text-xl font-bold text-slate-900">
-              Check your email
+              {verifiedElsewhere ? "Email verified" : "Check your email"}
             </h1>
-            <p className="mt-2 text-sm text-slate-600">
-              We sent a verification link to{" "}
-              <span className="font-semibold text-slate-900">
-                {registered.email}
-              </span>
-              . Click it to activate your account before signing in.
-            </p>
+            {verifiedElsewhere ? (
+              <p className="mt-2 text-sm text-slate-600">
+                Your email address is verified. You can sign in now.
+              </p>
+            ) : (
+              <p className="mt-2 text-sm text-slate-600">
+                We sent a verification link to{" "}
+                <span className="font-semibold text-slate-900">
+                  {registered.email}
+                </span>
+                . Click it to activate your account before signing in.
+              </p>
+            )}
           </div>
 
-          {!registered.verificationEmailSent && (
-            <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              The email could not be sent automatically. Use the resend button
-              below.
+          {verifiedElsewhere ? (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+              Email verified in another tab. Use the sign-in link below to
+              continue.
             </div>
+          ) : (
+            <>
+              {!registered.verificationEmailSent && (
+                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                  The email could not be sent automatically. Use the resend
+                  button below.
+                </div>
+              )}
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                The link expires in {registered.verificationExpiresIn}. If you do
+                not see the email, check your spam or junk folder.
+              </div>
+
+              {resendMessage && (
+                <p className="mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+                  {resendMessage}
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={resending}
+                className="mt-4 w-full rounded-lg border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
+              >
+                {resending ? "Sending..." : "Resend verification email"}
+              </button>
+            </>
           )}
-
-          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-            The link expires in {registered.verificationExpiresIn}. If you do not
-            see the email, check your spam folder.
-          </div>
-
-          {resendMessage && (
-            <p className="mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
-              {resendMessage}
-            </p>
-          )}
-
-          <button
-            type="button"
-            onClick={handleResend}
-            disabled={resending}
-            className="mt-4 w-full rounded-lg border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
-          >
-            {resending ? "Sending..." : "Resend verification email"}
-          </button>
 
           <p className="mt-5 text-center text-sm text-slate-500">
-            Already verified?{" "}
+            {verifiedElsewhere ? "Ready to trade?" : "Already verified?"}{" "}
             <Link
               href="/login"
               className="font-semibold text-blue-600 hover:text-blue-700"

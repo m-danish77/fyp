@@ -64,6 +64,9 @@ function renderEmailLayout({
       <p style="color: #64748b; font-size: 14px;">Or copy this link into your browser:</p>
       <p style="color: #64748b; font-size: 14px; word-break: break-all;">${ctaUrl}</p>
       <p style="color: #94a3b8; font-size: 12px; margin-top: 20px;">${footnote}</p>
+      <p style="color: #94a3b8; font-size: 12px;">
+        If you do not see this email in your inbox, please check your spam or junk folder.
+      </p>
       <hr style="border: 1px solid #f1f5f9;" />
       <p style="color: #94a3b8; font-size: 12px;">
         If you did not request this email, you can safely ignore it.

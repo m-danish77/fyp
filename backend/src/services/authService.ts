@@ -190,7 +190,7 @@ export async function registerUser(input: RegisterInput) {
 
   return {
     message: verificationEmailSent
-      ? "Account created. Please check your email and verify your address before signing in."
+      ? "Account created. Please check your email and verify your address before signing in. If you do not see it, check your spam or junk folder."
       : "Account created, but the verification email could not be sent. Use the resend option on the login page.",
     email: created.email,
     verificationEmailSent,
@@ -225,7 +225,7 @@ export async function loginUser(input: LoginInput) {
 
   if (!user.isVerified) {
     throw new AppError(
-      "Please verify your email before signing in. Check your inbox for the verification link.",
+      "Please verify your email before signing in. Check your inbox for the verification link. If you do not see it, check your spam or junk folder.",
       403,
       "EMAIL_NOT_VERIFIED"
     );
@@ -400,7 +400,7 @@ export async function resendVerificationEmail(rawEmail: string) {
 
   return {
     message:
-      "If an unverified account exists for that email, a new verification link has been sent.",
+      "If an unverified account exists for that email, a new verification link has been sent. If you do not see it, check your spam or junk folder.",
   };
 }
 
