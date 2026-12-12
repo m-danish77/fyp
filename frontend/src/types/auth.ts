@@ -39,3 +39,14 @@ export interface VerifyEmailResponse {
 export interface ResendVerificationResponse {
   message: string;
 }
+
+export interface PasswordChangeRequestResponse {
+  message: string;
+  email: string;
+  emailSent: boolean;
+  expiresInMinutes: number;
+}
+
+export interface PasswordChangeConfirmResponse {
+  message: string;
+}

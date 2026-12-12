@@ -5,11 +5,12 @@ import { createRateLimiter } from "../middleware/rateLimit";
 import { PASSWORD_MAX_LENGTH, passwordSchema } from "../utils/passwordPolicy";
 import { verifyGoogleCredential } from "../services/googleAuthService";
 import {
-  changeUserPassword,
+  confirmPasswordChange,
   getUserProfile,
   loginUser,
   loginWithGoogle,
   registerUser,
+  requestPasswordChange,
   resendVerificationEmail,
   updateUserProfile,
   verifyEmailToken,
@@ -47,9 +48,13 @@ const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2, "Full name must be at least 2 characters").max(100),
 });
 
-const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1, "Current password is required"),
+const passwordChangeRequestSchema = z.object({
+  currentPassword: z.string().min(1, "Current password is required").max(PASSWORD_MAX_LENGTH),
   newPassword: passwordSchema,
+});
+
+const passwordChangeConfirmSchema = z.object({
+  token: z.string().trim().min(1, "Password change token is required"),
 });
 
 export const authRouter = Router();
@@ -150,17 +155,33 @@ async function handleProfileUpdate(
 authRouter.patch("/profile", requireAuth, handleProfileUpdate);
 
 authRouter.post(
-  "/change-password",
+  "/change-password/request",
+  authRateLimit,
   requireAuth,
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
-      const parsed = changePasswordSchema.parse(req.body);
-      await changeUserPassword(
+      const parsed = passwordChangeRequestSchema.parse(req.body);
+      const result = await requestPasswordChange(
         req.user!.id,
         parsed.currentPassword,
         parsed.newPassword
       );
-      res.json({ message: "Password updated successfully." });
+      // The password is only changed after the emailed link is confirmed.
+      res.status(202).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+authRouter.post(
+  "/change-password/confirm",
+  authRateLimit,
+  async (req, res: Response, next: NextFunction) => {
+    try {
+      const parsed = passwordChangeConfirmSchema.parse(req.body);
+      const result = await confirmPasswordChange(parsed.token);
+      res.json(result);
     } catch (error) {
       next(error);
     }

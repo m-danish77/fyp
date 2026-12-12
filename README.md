@@ -125,7 +125,7 @@ npm run build
 ```
 
 ### Environment Variables
-- **Backend (`backend/.env`):** `PORT`, `NODE_ENV`, `FRONTEND_URL`, `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `MARKET_TICK_INTERVAL_MS`, `DISABLE_MARKET_SIMULATOR`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` (see [`backend/.env.example`](./backend/.env.example)).
+- **Backend (`backend/.env`):** `PORT`, `NODE_ENV`, `FRONTEND_URL`, `APP_BASE_URL`, `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_USER`, `VERIFICATION_TOKEN_EXPIRY`, `MARKET_TICK_INTERVAL_MS`, `DISABLE_MARKET_SIMULATOR`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` (see [`backend/.env.example`](./backend/.env.example)).
 - **Frontend (`frontend/.env.local`):** `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` (see [`frontend/.env.example`](./frontend/.env.example)).
 
 ---
@@ -135,7 +135,7 @@ npm run build
 | Domain | Endpoints |
 |---|---|
 | Health & Overview | `GET /api/health`, `GET /api/market/preview` |
-| Auth & Profile | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/google`, `GET /api/auth/me`, `PATCH /api/users/profile`, `POST /api/auth/change-password` |
+| Auth & Profile | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/google`, `GET /api/auth/verify-email`, `POST /api/auth/resend-verification`, `GET /api/auth/me`, `PATCH /api/users/profile`, `POST /api/auth/change-password/request`, `POST /api/auth/change-password/confirm` |
 | Virtual Wallet | `GET /api/wallet`, `POST /api/wallet/deposit`, `POST /api/wallet/withdraw`, `GET /api/wallet/transactions` |
 | Stocks & Order Book | `GET /api/stocks`, `GET /api/stocks/:symbol`, `GET /api/stocks/:symbol/history`, `GET /api/stocks/:symbol/order-book` |
 | Watchlist | `GET /api/watchlist`, `POST /api/watchlist`, `DELETE /api/watchlist/:symbol` |

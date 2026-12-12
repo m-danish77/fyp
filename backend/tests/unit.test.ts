@@ -12,6 +12,7 @@ import {
   verifyAccessToken,
   verifyEmailVerificationToken,
 } from "../src/utils/jwt";
+import { createOpaqueToken, hashOpaqueToken } from "../src/utils/tokens";
 import { passwordSchema } from "../src/utils/passwordPolicy";
 
 describe("Trading Engine Unit Tests", () => {
@@ -148,6 +149,17 @@ describe("Auth JWT & Error Utilities", () => {
 
     assert.throws(() => verifyAccessToken(verificationToken));
     assert.throws(() => verifyEmailVerificationToken(accessToken));
+  });
+
+  it("creates opaque tokens and stores only their hash", () => {
+    const firstToken = createOpaqueToken();
+    const secondToken = createOpaqueToken();
+
+    assert.notEqual(firstToken, secondToken);
+    assert.ok(firstToken.length >= 40);
+    assert.equal(hashOpaqueToken(firstToken), hashOpaqueToken(firstToken));
+    assert.notEqual(hashOpaqueToken(firstToken), firstToken);
+    assert.match(hashOpaqueToken(firstToken), /^[a-f0-9]{64}$/);
   });
 
   it("creates AppError with statusCode and optional code", () => {

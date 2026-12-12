@@ -5,7 +5,8 @@ import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { PasswordRequirements } from "@/components/PasswordRequirements";
 import { formatPKR } from "@/data/mockDashboard";
-import { ApiError, apiFetch } from "@/lib/api";
+import { ApiError } from "@/lib/api";
+import { requestPasswordChange } from "@/lib/authApi";
 import { getPasswordValidationError } from "@/lib/passwordPolicy";
 import { AccountSummary, AuthUser } from "@/types/auth";
 
@@ -30,6 +31,7 @@ function ProfileDetailsForm({
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [pwMsg, setPwMsg] = useState<string | null>(null);
+  const [pwMsgTone, setPwMsgTone] = useState<"success" | "warning">("success");
   const [pwErr, setPwErr] = useState<string | null>(null);
   const [savingPw, setSavingPw] = useState(false);
 
@@ -61,16 +63,22 @@ function ProfileDetailsForm({
       return;
     }
 
+    if (!token) {
+      setPwErr("Your session has expired. Please sign in again.");
+      return;
+    }
+
     setSavingPw(true);
     try {
-      await apiFetch("/api/auth/change-password", {
-        method: "POST",
+      const result = await requestPasswordChange(
         token,
-        body: JSON.stringify({ currentPassword, newPassword }),
-      });
+        currentPassword,
+        newPassword
+      );
       setCurrentPassword("");
       setNewPassword("");
-      setPwMsg("Password updated successfully.");
+      setPwMsgTone(result.emailSent ? "success" : "warning");
+      setPwMsg(result.message);
     } catch (err) {
       setPwErr(
         err instanceof ApiError ? err.message : "Failed to update password."
@@ -175,9 +183,19 @@ function ProfileDetailsForm({
           <h2 className="text-base font-semibold text-slate-900">
             Change Password
           </h2>
+          <p className="text-xs text-slate-500">
+            For security, we will email you a confirmation link. Your password
+            changes only after you open that link.
+          </p>
 
           {pwMsg && (
-            <p className="rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            <p
+              className={`rounded-md px-3 py-2 text-xs ${
+                pwMsgTone === "warning"
+                  ? "bg-amber-50 text-amber-800"
+                  : "bg-emerald-50 text-emerald-700"
+              }`}
+            >
               {pwMsg}
             </p>
           )}

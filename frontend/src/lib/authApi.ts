@@ -1,5 +1,7 @@
 import { apiFetch } from "./api";
 import type {
+  PasswordChangeConfirmResponse,
+  PasswordChangeRequestResponse,
   ResendVerificationResponse,
   VerifyEmailResponse,
 } from "@/types/auth";
@@ -21,5 +23,37 @@ export function resendVerificationEmail(email: string) {
 export function verifyEmailToken(token: string) {
   return apiFetch<VerifyEmailResponse>(
     `/api/auth/verify-email?token=${encodeURIComponent(token)}`
+  );
+}
+
+/**
+ * Validates the current password and asks the backend to email a confirmation
+ * link. The password is not changed until that link is confirmed.
+ */
+export function requestPasswordChange(
+  authToken: string,
+  currentPassword: string,
+  newPassword: string
+) {
+  return apiFetch<PasswordChangeRequestResponse>(
+    "/api/auth/change-password/request",
+    {
+      method: "POST",
+      token: authToken,
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }
+  );
+}
+
+/**
+ * Applies a pending password change using the token from the confirmation email.
+ */
+export function confirmPasswordChange(token: string) {
+  return apiFetch<PasswordChangeConfirmResponse>(
+    "/api/auth/change-password/confirm",
+    {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }
   );
 }

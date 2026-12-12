@@ -142,6 +142,45 @@ describe("PSX Simulator Backend Integration Suite", () => {
     assert.equal(loginA.status, 200);
     const tokenA = loginA.data.token;
 
+    // Password changes require a valid current password and emailed confirmation.
+    const badCurrent = await apiJson<{ code?: string }>(
+      "/api/auth/change-password/request",
+      {
+        method: "POST",
+        token: tokenA,
+        body: JSON.stringify({
+          currentPassword: "WrongPassword123!",
+          newPassword: "NewPassword123!",
+        }),
+      }
+    );
+    assert.equal(badCurrent.status, 400);
+    assert.equal(badCurrent.data.code, "INVALID_CURRENT_PASSWORD");
+
+    const unchangedPassword = await apiJson<{ code?: string }>(
+      "/api/auth/change-password/request",
+      {
+        method: "POST",
+        token: tokenA,
+        body: JSON.stringify({
+          currentPassword: "Password123!",
+          newPassword: "Password123!",
+        }),
+      }
+    );
+    assert.equal(unchangedPassword.status, 400);
+    assert.equal(unchangedPassword.data.code, "PASSWORD_UNCHANGED");
+
+    const badConfirmation = await apiJson<{ code?: string }>(
+      "/api/auth/change-password/confirm",
+      {
+        method: "POST",
+        body: JSON.stringify({ token: "not-a-real-token" }),
+      }
+    );
+    assert.equal(badConfirmation.status, 400);
+    assert.equal(badConfirmation.data.code, "INVALID_PASSWORD_CHANGE_TOKEN");
+
     const dupReg = await apiJson("/api/auth/register", {
       method: "POST",
       body: JSON.stringify({
