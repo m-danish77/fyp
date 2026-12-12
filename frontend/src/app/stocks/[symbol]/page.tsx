@@ -213,9 +213,9 @@ function StockDetailsContent() {
           <PriceChart
             symbol={stock.symbol}
             candles={candles}
-            isPositive={isPositive}
             timeframe={timeframe}
             loading={loadingHistory}
+            referencePrice={stock.previousClose}
           />
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">

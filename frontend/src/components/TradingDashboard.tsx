@@ -289,9 +289,9 @@ export function TradingDashboard() {
             <PriceChart
               symbol={selectedStock.symbol}
               candles={candles}
-              isPositive={isPositive}
               timeframe={timeframe}
               loading={loadingHistory}
+              referencePrice={selectedStock.previousClose}
             />
 
             <div className="grid grid-cols-2 gap-3 pt-1 sm:grid-cols-5">
