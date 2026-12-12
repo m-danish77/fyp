@@ -18,14 +18,20 @@ export async function apiFetch<T>(
   options: RequestInit & { token?: string | null } = {}
 ): Promise<T> {
   const { token, headers, ...rest } = options;
+  const requestHeaders = new Headers(headers);
+
+  // GET requests do not need a JSON content type. Omitting it also avoids an
+  // unnecessary CORS preflight for cross-origin reads.
+  if (rest.body != null && !requestHeaders.has("Content-Type")) {
+    requestHeaders.set("Content-Type", "application/json");
+  }
+  if (token) {
+    requestHeaders.set("Authorization", `Bearer ${token}`);
+  }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...rest,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...headers,
-    },
+    headers: requestHeaders,
   });
 
   const data = await response.json().catch(() => ({}));

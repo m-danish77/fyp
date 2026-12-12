@@ -20,6 +20,8 @@ import type { GoogleProfile } from "./googleAuthService";
 
 export const STARTING_VIRTUAL_BALANCE = new Prisma.Decimal("1000000.00");
 const BCRYPT_SALT_ROUNDS = 10;
+const ACCOUNT_DEACTIVATED_MESSAGE =
+  "This account has been deactivated by an administrator.";
 
 /** Shared user projection so profile-shaped responses stay consistent. */
 const USER_ACCOUNT_INCLUDE = {
@@ -215,7 +217,7 @@ export async function loginUser(input: LoginInput) {
   }
 
   if (!user.isActive) {
-    throw new AppError("This account has been deactivated by an administrator.", 403);
+    throw new AppError(ACCOUNT_DEACTIVATED_MESSAGE, 403);
   }
 
   const passwordValid = await bcrypt.compare(input.password, user.passwordHash);
@@ -241,6 +243,96 @@ export async function loginUser(input: LoginInput) {
     token,
     ...formatSafeUser(user),
   };
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2002"
+  );
+}
+
+/**
+ * Google-only accounts still need a password hash column value. A random,
+ * unguessable hash makes password login impossible for them.
+ */
+function createUnusablePasswordHash(googleId: string): Promise<string> {
+  return bcrypt.hash(`google:${googleId}:${randomUUID()}`, BCRYPT_SALT_ROUNDS);
+}
+
+async function linkGoogleAccount(
+  existing: { id: string; isVerified: boolean; isActive: boolean },
+  profile: GoogleProfile
+) {
+  if (!existing.isActive) {
+    throw new AppError(ACCOUNT_DEACTIVATED_MESSAGE, 403);
+  }
+
+  // A Google sign-in proves ownership of the email. If the matching account was
+  // never verified, it may have been pre-registered by someone else using this
+  // address, so discard any password set before Google took ownership.
+  try {
+    const user = await prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        googleId: profile.googleId,
+        isVerified: true,
+        ...(existing.isVerified
+          ? {}
+          : {
+              passwordHash: await createUnusablePasswordHash(profile.googleId),
+            }),
+      },
+      include: USER_ACCOUNT_INCLUDE,
+    });
+
+    invalidateCachedUser(user.id);
+    return user;
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      throw new AppError(
+        "This Google account is already linked to another user.",
+        409
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Handles the tiny race where two first-time Google sign-ins create the same
+ * account at once. The unique constraint rolls back one transaction; re-reading
+ * lets that request finish normally instead of returning a 500.
+ */
+async function resolveConcurrentGoogleSignIn(
+  profile: GoogleProfile,
+  normalizedEmail: string
+) {
+  const linked = await prisma.user.findUnique({
+    where: { googleId: profile.googleId },
+    include: USER_ACCOUNT_INCLUDE,
+  });
+  if (linked) return linked;
+
+  const emailUser = await prisma.user.findUnique({
+    where: { email: normalizedEmail },
+    include: USER_ACCOUNT_INCLUDE,
+  });
+
+  if (!emailUser) {
+    throw new AppError(
+      "Google sign-in could not be completed. Please try again.",
+      409
+    );
+  }
+  if (emailUser.googleId && emailUser.googleId !== profile.googleId) {
+    throw new AppError(
+      "This email is already linked to a different Google account.",
+      409
+    );
+  }
+
+  return linkGoogleAccount(emailUser, profile);
 }
 
 /**
@@ -276,32 +368,31 @@ export async function loginWithGoogle(profile: GoogleProfile) {
           409
         );
       }
-
-      user = await prisma.user.update({
-        where: { id: emailUser.id },
-        data: { googleId: profile.googleId, isVerified: true },
-        include: USER_ACCOUNT_INCLUDE,
-      });
+      user = await linkGoogleAccount(emailUser, profile);
     } else {
-      // Google-only accounts still need a password hash column value. Store a
-      // random, unguessable hash so password login cannot be used for them.
-      const passwordHash = await bcrypt.hash(
-        `google:${profile.googleId}:${randomUUID()}`,
-        BCRYPT_SALT_ROUNDS
-      );
-
-      user = await createTraderAccount({
-        email: normalizedEmail,
-        passwordHash,
-        fullName: profile.fullName,
-        googleId: profile.googleId,
-        isVerified: true,
-      });
+      try {
+        user = await createTraderAccount({
+          email: normalizedEmail,
+          passwordHash: await createUnusablePasswordHash(profile.googleId),
+          fullName: profile.fullName,
+          googleId: profile.googleId,
+          isVerified: true,
+        });
+      } catch (error) {
+        if (!isUniqueConstraintError(error)) {
+          throw error;
+        }
+        user = await resolveConcurrentGoogleSignIn(profile, normalizedEmail);
+      }
     }
   }
 
-  // A Google sign-in proves ownership of the email address, so it also clears
-  // any pending email verification on an existing account.
+  if (!user.isActive) {
+    throw new AppError(ACCOUNT_DEACTIVATED_MESSAGE, 403);
+  }
+
+  // Google sign-in proves ownership of the address, so it also clears any
+  // pending email verification on an existing account.
   if (!user.isVerified) {
     user = await prisma.user.update({
       where: { id: user.id },
@@ -309,13 +400,6 @@ export async function loginWithGoogle(profile: GoogleProfile) {
       include: USER_ACCOUNT_INCLUDE,
     });
     invalidateCachedUser(user.id);
-  }
-
-  if (!user.isActive) {
-    throw new AppError(
-      "This account has been deactivated by an administrator.",
-      403
-    );
   }
 
   const token = signAccessToken({
@@ -357,10 +441,7 @@ export async function verifyEmailToken(token: string) {
   }
 
   if (!user.isActive) {
-    throw new AppError(
-      "This account has been deactivated by an administrator.",
-      403
-    );
+    throw new AppError(ACCOUNT_DEACTIVATED_MESSAGE, 403);
   }
 
   if (user.isVerified) {
@@ -516,10 +597,7 @@ export async function resetPassword(token: string, newPassword: string) {
     await prisma.passwordResetToken.deleteMany({
       where: { userId: resetToken.userId },
     });
-    throw new AppError(
-      "This account has been deactivated by an administrator.",
-      403
-    );
+    throw new AppError(ACCOUNT_DEACTIVATED_MESSAGE, 403);
   }
 
   if (resetToken.expiresAt.getTime() <= Date.now()) {

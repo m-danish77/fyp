@@ -5,6 +5,7 @@ import { formatStockQuote } from "../src/services/marketData";
 import { buildSimulatedIndices } from "../src/services/marketSimulator";
 import { isOrderImmediatelyExecutable } from "../src/services/tradingEngine";
 import { createRateLimiter } from "../src/middleware/rateLimit";
+import { asyncHandler } from "../src/utils/asyncHandler";
 import { AppError } from "../src/utils/errors";
 import {
   signAccessToken,
@@ -212,6 +213,30 @@ describe("Auth JWT & Error Utilities", () => {
     assert.equal(nextCalls, 2);
     assert.equal(statusCode, 429);
     assert.ok(Number(headers["Retry-After"]) >= 1);
+  });
+});
+
+describe("Express Async Handler", () => {
+  it("forwards synchronous and asynchronous route errors to next()", async () => {
+    const errors: unknown[] = [];
+    const req = {} as never;
+    const res = {} as never;
+    const next = ((error?: unknown) => {
+      errors.push(error);
+    }) as never;
+
+    asyncHandler(() => {
+      throw new Error("sync failure");
+    })(req, res, next);
+    assert.equal((errors[0] as Error).message, "sync failure");
+
+    asyncHandler(async () => {
+      throw new Error("async failure");
+    })(req, res, next);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.equal(errors.length, 2);
+    assert.equal((errors[1] as Error).message, "async failure");
   });
 });
 

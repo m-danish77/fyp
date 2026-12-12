@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { PasswordInput } from "@/components/PasswordInput";
 import { PasswordRequirements } from "@/components/PasswordRequirements";
+import { useGoogleSignIn } from "@/hooks/useGoogleSignIn";
 import { ApiError } from "@/lib/api";
 import { resendVerificationEmail } from "@/lib/authApi";
 import { subscribeToAuthEvents } from "@/lib/authEvents";
@@ -24,6 +26,12 @@ export default function RegisterPage() {
   const [resendMessage, setResendMessage] = useState<string | null>(null);
   const [verifiedElsewhere, setVerifiedElsewhere] = useState(false);
 
+  const google = useGoogleSignIn({
+    onStart: () => setError(null),
+    onError: setError,
+  });
+  const isBusy = submitting || google.isPending;
+
   useEffect(
     () =>
       subscribeToAuthEvents((event) => {
@@ -34,6 +42,8 @@ export default function RegisterPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (google.isPending) return;
+
     setError(null);
 
     const passwordError = getPasswordValidationError(password);
@@ -185,6 +195,14 @@ export default function RegisterPage() {
           </div>
         )}
 
+        <GoogleSignInButton
+          mode="signup"
+          disabled={isBusy}
+          dividerLabel="or sign up with email"
+          onCredential={google.handleCredential}
+          onError={google.handleError}
+        />
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label
@@ -266,7 +284,7 @@ export default function RegisterPage() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={isBusy}
             className="w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
           >
             {submitting

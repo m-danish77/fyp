@@ -1,5 +1,5 @@
 import { TransactionType } from "@prisma/client";
-import { NextFunction, Response, Router } from "express";
+import { Router } from "express";
 import { z } from "zod";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
 import {
@@ -8,6 +8,7 @@ import {
   getWalletTransactions,
   withdrawVirtualFunds,
 } from "../services/walletService";
+import { asyncHandler } from "../utils/asyncHandler";
 
 const transferSchema = z.object({
   amount: z.coerce
@@ -28,59 +29,43 @@ walletRouter.use(requireAuth);
 
 walletRouter.get(
   "/",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const summary = await getWalletSummary(req.user!.id);
-      res.json(summary);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const summary = await getWalletSummary(req.user!.id);
+    res.json(summary);
+  })
 );
 
 walletRouter.post(
   "/deposit",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const parsed = transferSchema.parse(req.body);
-      const result = await depositVirtualFunds(
-        req.user!.id,
-        parsed.amount,
-        parsed.description
-      );
-      res.status(201).json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const parsed = transferSchema.parse(req.body);
+    const result = await depositVirtualFunds(
+      req.user!.id,
+      parsed.amount,
+      parsed.description
+    );
+    res.status(201).json(result);
+  })
 );
 
 walletRouter.post(
   "/withdraw",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const parsed = transferSchema.parse(req.body);
-      const result = await withdrawVirtualFunds(
-        req.user!.id,
-        parsed.amount,
-        parsed.description
-      );
-      res.status(201).json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const parsed = transferSchema.parse(req.body);
+    const result = await withdrawVirtualFunds(
+      req.user!.id,
+      parsed.amount,
+      parsed.description
+    );
+    res.status(201).json(result);
+  })
 );
 
 walletRouter.get(
   "/transactions",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const parsed = transactionsQuerySchema.parse(req.query);
-      const result = await getWalletTransactions(req.user!.id, parsed);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const parsed = transactionsQuerySchema.parse(req.query);
+    const result = await getWalletTransactions(req.user!.id, parsed);
+    res.json(result);
+  })
 );

@@ -1,5 +1,5 @@
 import { OrderSide, OrderStatus, OrderType } from "@prisma/client";
-import { NextFunction, Response, Router } from "express";
+import { Router } from "express";
 import { z } from "zod";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
 import {
@@ -11,6 +11,7 @@ import {
 } from "../services/orderService";
 import { getPortfolioSummary } from "../services/portfolioService";
 import { realtimeBus } from "../services/realtimeEvents";
+import { asyncHandler } from "../utils/asyncHandler";
 
 async function publishOrderAndPortfolioEvents(
   userId: string,
@@ -83,71 +84,51 @@ orderRouter.use(requireAuth);
 
 orderRouter.get(
   "/",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const query = listOrdersQuerySchema.parse(req.query);
-      const result = await listUserOrders(req.user!.id, query);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const query = listOrdersQuerySchema.parse(req.query);
+    const result = await listUserOrders(req.user!.id, query);
+    res.json(result);
+  })
 );
 
 orderRouter.get(
   "/availability/:symbol",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const symbol = String(req.params.symbol ?? "");
-      const result = await getOrderAvailabilityForSymbol(req.user!.id, symbol);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const symbol = String(req.params.symbol ?? "");
+    const result = await getOrderAvailabilityForSymbol(req.user!.id, symbol);
+    res.json(result);
+  })
 );
 
 orderRouter.get(
   "/:id",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const orderId = String(req.params.id ?? "");
-      const result = await getUserOrderById(req.user!.id, orderId);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const orderId = String(req.params.id ?? "");
+    const result = await getUserOrderById(req.user!.id, orderId);
+    res.json(result);
+  })
 );
 
 orderRouter.post(
   "/",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const parsed = createOrderSchema.parse(req.body);
-      const result = await placeOrder(req.user!.id, parsed);
-      void publishOrderAndPortfolioEvents(req.user!.id, result).catch((err) => {
-        console.error("[WS Order Broadcast Error]", err);
-      });
-      res.status(201).json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const parsed = createOrderSchema.parse(req.body);
+    const result = await placeOrder(req.user!.id, parsed);
+    void publishOrderAndPortfolioEvents(req.user!.id, result).catch((err) => {
+      console.error("[WS Order Broadcast Error]", err);
+    });
+    res.status(201).json(result);
+  })
 );
 
 orderRouter.delete(
   "/:id",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const orderId = String(req.params.id ?? "");
-      const result = await cancelUserOrder(req.user!.id, orderId);
-      void publishOrderAndPortfolioEvents(req.user!.id, result).catch((err) => {
-        console.error("[WS Cancel Broadcast Error]", err);
-      });
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const orderId = String(req.params.id ?? "");
+    const result = await cancelUserOrder(req.user!.id, orderId);
+    void publishOrderAndPortfolioEvents(req.user!.id, result).catch((err) => {
+      console.error("[WS Cancel Broadcast Error]", err);
+    });
+    res.json(result);
+  })
 );

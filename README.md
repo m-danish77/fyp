@@ -67,12 +67,18 @@ Standard trader accounts can be registered directly at `/register` and automatic
 ### Seeded Market Universe
 `npx prisma db seed` loads **80 simulated PSX equities across 21 sectors** — banks, oil & gas, refinery, cement, fertilizer, power, textiles, automobiles, technology, pharmaceuticals, food, insurance, steel, and more. Seeding is non-destructive: re-running it adds any missing symbols without overwriting live simulated prices, volumes, or candles.
 
-### Google Sign-In (Backend Ready, UI Disabled)
-The frontend **Continue with Google** button is currently hidden. The backend endpoint (`POST /api/auth/google`) remains implemented and verified so it can be re-enabled later without rebuilding the flow. To re-enable it, restore the button component and set:
+### Google Sign-In
+The **Continue with Google** button is enabled on the login and registration pages. Google Identity Services returns an ID token, the backend verifies it, existing password accounts are linked by their verified Google email, and first-time Google users receive the same Rs. 1,000,000 virtual wallet. Google sign-in also marks the email as verified.
+
+Account linking is deliberately conservative: Google must report the email as verified, and if the matching password account was never verified, its old password is discarded during linking. This prevents someone who pre-registered another person's email from keeping access after the real owner signs in with Google.
+
+To enable it:
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), configure an OAuth consent screen (External) and add your test users if the app is still in testing mode.
-2. Create **Credentials → OAuth client ID → Web application**.
-3. Add `http://localhost:3000` under **Authorized JavaScript origins** (add your production origin too when deploying).
+2. Create **Credentials → OAuth client ID → Web application**. This is separate from the Gmail sender client, although an existing **Web application** client can be reused.
+3. Add these under **Authorized JavaScript origins**:
+   - `http://localhost:3000` for local development
+   - Your production frontend origin, for example `https://your-app.vercel.app`
 4. Put the same client ID in both env files:
    ```bash
    # backend/.env
@@ -81,9 +87,9 @@ The frontend **Continue with Google** button is currently hidden. The backend en
    # frontend/.env.local
    NEXT_PUBLIC_GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
    ```
-5. Restore the button in the login/register pages and restart both servers.
+5. Restart both servers. The backend reads `GOOGLE_CLIENT_ID` at boot, and Next.js embeds `NEXT_PUBLIC_GOOGLE_CLIENT_ID` at build time.
 
-The backend verifies the Google ID token, links the account by verified email if it already exists, and gives first-time Google users the same Rs. 1,000,000 virtual wallet.
+In production, set `GOOGLE_CLIENT_ID` on Render and `NEXT_PUBLIC_GOOGLE_CLIENT_ID` on Vercel, then redeploy the frontend. If the public client ID is missing, development builds show a setup notice and production hides the Google option.
 
 ### Dark Mode
 The navbar has a sun/moon toggle. The preference is stored in `localStorage` under `psx-theme`, defaults to the operating system's colour scheme, and is applied before first paint so there is no flash of the wrong theme. The palette is mapped once in `frontend/src/app/globals.css`, so pages and components added later inherit the theme automatically.

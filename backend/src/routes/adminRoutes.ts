@@ -4,7 +4,7 @@ import {
   TransactionType,
   UserRole,
 } from "@prisma/client";
-import { NextFunction, Response, Router } from "express";
+import { Router } from "express";
 import { z } from "zod";
 import {
   AuthenticatedRequest,
@@ -26,6 +26,7 @@ import {
   updateMarketStatus,
 } from "../services/adminService";
 import { runMarketSimulationTick } from "../services/marketSimulator";
+import { asyncHandler } from "../utils/asyncHandler";
 
 const booleanQueryParam = z
   .enum(["true", "false"])
@@ -130,168 +131,116 @@ adminRouter.use(requireAuth, requireAdmin);
 
 adminRouter.get(
   "/overview",
-  async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const overview = await getAdminOverview();
-      res.json(overview);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (_req, res) => {
+    const overview = await getAdminOverview();
+    res.json(overview);
+  })
 );
 
 adminRouter.get(
   "/users",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const query = listUsersQuerySchema.parse(req.query);
-      const result = await listAdminUsers(query);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const query = listUsersQuerySchema.parse(req.query);
+    const result = await listAdminUsers(query);
+    res.json(result);
+  })
 );
 
 adminRouter.patch(
   "/users/:id",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const targetUserId = String(req.params.id ?? "");
-      const body = updateUserSchema.parse(req.body);
-      const result = await updateAdminUser(req.user!.id, targetUserId, body);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const targetUserId = String(req.params.id ?? "");
+    const body = updateUserSchema.parse(req.body);
+    const result = await updateAdminUser(req.user!.id, targetUserId, body);
+    res.json(result);
+  })
 );
 
 adminRouter.get(
   "/stocks",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const query = listStocksQuerySchema.parse(req.query);
-      const result = await listAdminStocks(query);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const query = listStocksQuerySchema.parse(req.query);
+    const result = await listAdminStocks(query);
+    res.json(result);
+  })
 );
 
 adminRouter.post(
   "/stocks",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const body = createStockSchema.parse(req.body);
-      const result = await createAdminStock(body);
-      res.status(201).json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const body = createStockSchema.parse(req.body);
+    const result = await createAdminStock(body);
+    res.status(201).json(result);
+  })
 );
 
 adminRouter.patch(
   "/stocks/:id",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const stockId = String(req.params.id ?? "");
-      const body = updateStockSchema.parse(req.body);
-      const result = await updateAdminStock(stockId, body);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const stockId = String(req.params.id ?? "");
+    const body = updateStockSchema.parse(req.body);
+    const result = await updateAdminStock(stockId, body);
+    res.json(result);
+  })
 );
 
 adminRouter.get(
   "/market-status",
-  async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const status = await getMarketStatus();
-      res.json(status);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (_req, res) => {
+    const status = await getMarketStatus();
+    res.json(status);
+  })
 );
 
 adminRouter.patch(
   "/market-status",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const body = updateMarketStatusSchema.parse(req.body);
-      const status = await updateMarketStatus(body);
-      res.json(status);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const body = updateMarketStatusSchema.parse(req.body);
+    const status = await updateMarketStatus(body);
+    res.json(status);
+  })
 );
 
 adminRouter.post(
   "/market-tick",
-  async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const result = await runMarketSimulationTick();
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (_req, res) => {
+    const result = await runMarketSimulationTick();
+    res.json(result);
+  })
 );
 
 adminRouter.get(
   "/orders",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const query = listOrdersQuerySchema.parse(req.query);
-      const result = await listAdminOrders(query);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const query = listOrdersQuerySchema.parse(req.query);
+    const result = await listAdminOrders(query);
+    res.json(result);
+  })
 );
 
 adminRouter.post(
   "/orders/:id/cancel",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const orderId = String(req.params.id ?? "");
-      const result = await cancelAdminOrder(orderId);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const orderId = String(req.params.id ?? "");
+    const result = await cancelAdminOrder(orderId);
+    res.json(result);
+  })
 );
 
 adminRouter.get(
   "/trades",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const query = listTradesQuerySchema.parse(req.query);
-      const result = await listAdminTrades(query);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const query = listTradesQuerySchema.parse(req.query);
+    const result = await listAdminTrades(query);
+    res.json(result);
+  })
 );
 
 adminRouter.get(
   "/transactions",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const query = listTransactionsQuerySchema.parse(req.query);
-      const result = await listAdminTransactions(query);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const query = listTransactionsQuerySchema.parse(req.query);
+    const result = await listAdminTransactions(query);
+    res.json(result);
+  })
 );

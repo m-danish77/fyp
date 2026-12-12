@@ -39,11 +39,6 @@ export function createApp() {
   });
 
   // FRONTEND_URL may contain one origin or a comma-separated allowlist.
-  const allowedOrigins = env.frontendUrl
-    .split(",")
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
-    .filter(Boolean);
-
   app.use(
     cors({
       origin(origin, callback) {
@@ -52,7 +47,7 @@ export function createApp() {
           return;
         }
 
-        callback(null, allowedOrigins.includes(origin.replace(/\/+$/, "")));
+        callback(null, env.frontendOrigins.includes(origin.replace(/\/+$/, "")));
       },
       credentials: true,
     })

@@ -1,4 +1,4 @@
-import { NextFunction, Response, Router } from "express";
+import { Router } from "express";
 import { z } from "zod";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
 import {
@@ -6,6 +6,7 @@ import {
   getUserWatchlist,
   removeStockFromWatchlist,
 } from "../services/watchlistService";
+import { asyncHandler } from "../utils/asyncHandler";
 
 const addWatchlistSchema = z.object({
   symbol: z
@@ -21,38 +22,26 @@ watchlistRouter.use(requireAuth);
 
 watchlistRouter.get(
   "/",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const items = await getUserWatchlist(req.user!.id);
-      res.json({ items });
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const items = await getUserWatchlist(req.user!.id);
+    res.json({ items });
+  })
 );
 
 watchlistRouter.post(
   "/",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const { symbol } = addWatchlistSchema.parse(req.body);
-      const item = await addStockToWatchlist(req.user!.id, symbol);
-      res.status(201).json({ item });
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const { symbol } = addWatchlistSchema.parse(req.body);
+    const item = await addStockToWatchlist(req.user!.id, symbol);
+    res.status(201).json({ item });
+  })
 );
 
 watchlistRouter.delete(
   "/:symbol",
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const symbol = String(req.params.symbol ?? "");
-      const result = await removeStockFromWatchlist(req.user!.id, symbol);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const symbol = String(req.params.symbol ?? "");
+    const result = await removeStockFromWatchlist(req.user!.id, symbol);
+    res.json(result);
+  })
 );

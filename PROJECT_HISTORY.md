@@ -335,4 +335,45 @@ This file records all completed environment setups, architectural decisions, cre
 ---
 
 ## Project Completion Summary
-All 12 roadmap steps in [ROADMAP_12_STEPS.md](./ROADMAP_12_STEPS.md) (Stages 1–9) are now complete.
+All 12 roadmap steps in [ROADMAP_12_STEPS.md](./ROADMAP_12_STEPS.md) (Stages 1-9) are now complete.
+
+---
+
+## Post-Roadmap — Google Sign-In & Auth Code Quality (2026-12-12) `[Completed]`
+
+### Backend (`backend/`)
+- Enabled `POST /api/auth/google` through `verifyGoogleCredential()` (Google Identity Services ID token verification with signature, issuer, expiry, and audience checks) and `loginWithGoogle()`.
+- Hardened account linking:
+  - Google must report `email_verified: true`.
+  - Accounts already linked to a different Google subject are rejected with `409`.
+  - Deactivated accounts are rejected before any profile mutation.
+  - If a matching password account was never verified, its old password hash is replaced with an unguessable value when Google proves ownership. This closes a pre-registration account-takeover path.
+  - Concurrent first-time Google sign-ins that collide on the unique email/Google ID constraint are retried by re-reading the winning row instead of returning a `500`.
+- Extracted the repeated deactivated-account message into one constant.
+- Added `backend/src/utils/asyncHandler.ts` and refactored all route files to remove per-handler `try/catch` boilerplate while keeping the central error middleware as the single error boundary.
+- Added a shared parsed `env.frontendOrigins` allowlist so CORS and email-link URL generation cannot drift apart.
+- Auth and user routes now send `Cache-Control: no-store` because responses contain tokens and personal data.
+
+### Frontend (`frontend/`)
+- Split the Google Identity Services script loader out of the button into `frontend/src/lib/googleIdentity.ts`. The script is requested once, shared across mounts, and retried after a failed load.
+- Added `frontend/src/hooks/useGoogleSignIn.ts`, which owns Google pending state, navigation, and callback refs. The login and register pages no longer duplicate Google handlers.
+- `GoogleSignInButton` still renders Google's official button and shows a development-only setup notice when `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is absent; production hides the option.
+- Forms and Google buttons now share one busy state, preventing double submissions while Google is signing in.
+
+### Configuration
+Google sign-in requires the same **Web application** OAuth client ID in both places:
+
+```bash
+# backend/.env
+GOOGLE_CLIENT_ID="1234567890-abc.apps.googleusercontent.com"
+
+# frontend/.env.local
+NEXT_PUBLIC_GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
+```
+
+Add `http://localhost:3000` (and the deployed frontend origin) under the OAuth client's **Authorized JavaScript origins**, then restart both servers.
+
+### Verification Run
+- **Backend:** `npm run typecheck` passed; `npm test` passed (**13/13** unit tests, including the new `asyncHandler` coverage).
+- **Integration:** the new Google-linking test passed against live PostgreSQL/Redis, including rejection of the pre-registration password after Google linking. The pre-existing end-to-end WebSocket test timed out waiting for `market:ticks` after Neon returned "Response from the Engine was empty" during simulator writes; that is a database connectivity issue in the test environment, not an application regression.
+- **Frontend:** `npm run lint` and `npm run build` passed.

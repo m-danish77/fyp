@@ -32,6 +32,8 @@ services:
         sync: false
       - key: GMAIL_USER
         sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       - key: VERIFICATION_TOKEN_EXPIRY
         value: 1h
       - key: DISABLE_REDIS

@@ -47,6 +47,7 @@ interface AuthContextValue {
   /** Retry number (1-based) while the backend is unreachable, otherwise 0. */
   sessionRestoreAttempt: number;
   login: (payload: LoginPayload) => Promise<void>;
+  loginWithGoogle: (credential: string) => Promise<void>;
   register: (payload: RegisterPayload) => Promise<RegisterResponse>;
   logout: () => void;
   refreshProfile: () => Promise<void>;
@@ -216,6 +217,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applyAuth]
   );
 
+  const loginWithGoogle = useCallback(
+    async (credential: string) => {
+      const res = await apiFetch<AuthResponse>("/api/auth/google", {
+        method: "POST",
+        body: JSON.stringify({ credential }),
+      });
+      applyAuth(res);
+    },
+    [applyAuth]
+  );
+
   const register = useCallback(
     async (payload: RegisterPayload) => {
       return apiFetch<RegisterResponse>("/api/auth/register", {
@@ -260,6 +272,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isSessionRestoring,
         sessionRestoreAttempt,
         login,
+        loginWithGoogle,
         register,
         logout,
         refreshProfile,

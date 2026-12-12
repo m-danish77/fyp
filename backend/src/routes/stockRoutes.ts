@@ -1,7 +1,8 @@
-import { NextFunction, Request, Response, Router } from "express";
+import { Router } from "express";
 import { z } from "zod";
 import { HistoryRange, marketDataService } from "../services/marketData";
 import { getStockOrderBook } from "../services/orderService";
+import { asyncHandler } from "../utils/asyncHandler";
 
 const listStocksQuerySchema = z.object({
   search: z.string().trim().max(80).optional(),
@@ -14,8 +15,9 @@ const historyQuerySchema = z.object({
 
 export const stockRouter = Router();
 
-stockRouter.get("/", async (req: Request, res: Response, next: NextFunction) => {
-  try {
+stockRouter.get(
+  "/",
+  asyncHandler(async (req, res) => {
     const query = listStocksQuerySchema.parse(req.query);
     const [stocks, sectors] = await Promise.all([
       marketDataService.listStocks(query),
@@ -27,53 +29,39 @@ stockRouter.get("/", async (req: Request, res: Response, next: NextFunction) => 
       sectors,
       stocks,
     });
-  } catch (error) {
-    next(error);
-  }
-});
+  })
+);
 
 stockRouter.get(
   "/:symbol",
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const symbol = String(req.params.symbol ?? "");
-      const stock = await marketDataService.getStockBySymbol(symbol);
-      res.json({
-        isSimulated: true,
-        stock,
-      });
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler(async (req, res) => {
+    const symbol = String(req.params.symbol ?? "");
+    const stock = await marketDataService.getStockBySymbol(symbol);
+    res.json({
+      isSimulated: true,
+      stock,
+    });
+  })
 );
 
 stockRouter.get(
   "/:symbol/order-book",
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const symbol = String(req.params.symbol ?? "");
-      const book = await getStockOrderBook(symbol);
-      res.json(book);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler(async (req, res) => {
+    const symbol = String(req.params.symbol ?? "");
+    const book = await getStockOrderBook(symbol);
+    res.json(book);
+  })
 );
 
 stockRouter.get(
   "/:symbol/history",
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const symbol = String(req.params.symbol ?? "");
-      const { range } = historyQuerySchema.parse(req.query);
-      const history = await marketDataService.getStockHistory(
-        symbol,
-        range as HistoryRange
-      );
-      res.json(history);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler(async (req, res) => {
+    const symbol = String(req.params.symbol ?? "");
+    const { range } = historyQuerySchema.parse(req.query);
+    const history = await marketDataService.getStockHistory(
+      symbol,
+      range as HistoryRange
+    );
+    res.json(history);
+  })
 );

@@ -5,6 +5,7 @@ import { after, before, describe, it } from "node:test";
 import { WebSocket } from "ws";
 import { createApp } from "../src/app";
 import { prisma } from "../src/lib/prisma";
+import { loginWithGoogle } from "../src/services/authService";
 import { closeRedis, initRedis } from "../src/lib/redis";
 import { runMarketSimulationTick } from "../src/services/marketSimulator";
 import { realtimeBus } from "../src/services/realtimeEvents";
@@ -764,5 +765,56 @@ describe("PSX Simulator Backend Integration Suite", () => {
       )
     );
     assert.ok(wsRejectMessages.some((m) => m.type === "portfolio:updated"));
+  });
+
+  it("links Google to an unverified password account without keeping its password", async () => {
+    const runId = Date.now();
+    const email = `google_${runId}@psxsim.local`;
+    const originalPassword = "OriginalPassword123!";
+
+    // Simulate a pre-registration made by someone else: the email matches a
+    // Google account but the address was never verified.
+    const reg = await apiJson<{ user: { id: string } }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        fullName: "Pre-registered Account",
+        email,
+        password: originalPassword,
+      }),
+    });
+    assert.equal(reg.status, 201);
+    createdUserIds.push(reg.data.user.id);
+
+    const profile = {
+      googleId: `google-${runId}`,
+      email,
+      fullName: "Google Owner",
+      emailVerified: true,
+    };
+
+    const firstSignIn = await loginWithGoogle(profile);
+    assert.equal(firstSignIn.user.id, reg.data.user.id);
+    assert.equal(firstSignIn.user.email, email);
+    assert.equal(firstSignIn.account?.balance, 1_000_000);
+    assert.ok(firstSignIn.token.length > 0);
+
+    const linkedUser = await prisma.user.findUniqueOrThrow({
+      where: { id: reg.data.user.id },
+      select: { googleId: true, isVerified: true },
+    });
+    assert.equal(linkedUser.googleId, profile.googleId);
+    assert.equal(linkedUser.isVerified, true);
+
+    // The password that existed before Google proved ownership must no longer
+    // work, otherwise whoever pre-registered the address could take over.
+    const stalePasswordLogin = await apiJson("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password: originalPassword }),
+    });
+    assert.equal(stalePasswordLogin.status, 401);
+
+    // Repeated Google sign-ins are idempotent and do not create another user.
+    const secondSignIn = await loginWithGoogle(profile);
+    assert.equal(secondSignIn.user.id, reg.data.user.id);
   });
 });

@@ -44,7 +44,8 @@ export const env = {
   port: rawPort,
   host: process.env.HOST?.trim() || "0.0.0.0",
   nodeEnv,
-  frontendUrl: process.env.FRONTEND_URL?.trim() || "http://localhost:3000",
+  /** Parsed, normalized CORS allowlist from FRONTEND_URL. */
+  frontendOrigins,
   appBaseUrl,
   databaseUrl:
     process.env.DATABASE_URL ??

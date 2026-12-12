@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { PasswordInput } from "@/components/PasswordInput";
+import { useGoogleSignIn } from "@/hooks/useGoogleSignIn";
 import { ApiError } from "@/lib/api";
 import { resendVerificationEmail } from "@/lib/authApi";
 import { subscribeToAuthEvents } from "@/lib/authEvents";
@@ -19,6 +21,16 @@ export default function LoginPage() {
   const [needsVerification, setNeedsVerification] = useState(false);
   const [resending, setResending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const google = useGoogleSignIn({
+    onStart: () => {
+      setError(null);
+      setNotice(null);
+      setNeedsVerification(false);
+    },
+    onError: setError,
+  });
+  const isBusy = submitting || google.isPending;
 
   useEffect(
     () =>
@@ -36,6 +48,8 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (google.isPending) return;
+
     setError(null);
     setNotice(null);
     setNeedsVerification(false);
@@ -119,6 +133,13 @@ export default function LoginPage() {
           </button>
         )}
 
+        <GoogleSignInButton
+          disabled={isBusy}
+          dividerLabel="or use email"
+          onCredential={google.handleCredential}
+          onError={google.handleError}
+        />
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label
@@ -165,7 +186,7 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={isBusy}
             className="w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
           >
             {submitting ? "Signing in..." : "Sign In"}

@@ -11,6 +11,23 @@ export interface GoogleProfile {
 
 let googleClient: OAuth2Client | null = null;
 
+/** True when the backend can verify Google ID tokens. */
+export function isGoogleSignInConfigured(): boolean {
+  return Boolean(env.googleClientId);
+}
+
+function getGoogleClient(): OAuth2Client {
+  if (!env.googleClientId) {
+    throw new AppError(
+      "Google sign-in is not configured on this server. Set GOOGLE_CLIENT_ID and restart the backend.",
+      503
+    );
+  }
+
+  googleClient ??= new OAuth2Client(env.googleClientId);
+  return googleClient;
+}
+
 /**
  * Verifies a Google Identity Services ID token against our configured client
  * ID. The token signature, issuer, expiry, and audience are all checked by
@@ -19,18 +36,12 @@ let googleClient: OAuth2Client | null = null;
 export async function verifyGoogleCredential(
   credential: string
 ): Promise<GoogleProfile> {
-  if (!env.googleClientId) {
-    throw new AppError(
-      "Google sign-in is not configured on this server. Set GOOGLE_CLIENT_ID and restart the backend.",
-      503
-    );
-  }
+  const client = getGoogleClient();
 
   try {
-    googleClient ??= new OAuth2Client(env.googleClientId);
-    const ticket = await googleClient.verifyIdToken({
+    const ticket = await client.verifyIdToken({
       idToken: credential,
-      audience: env.googleClientId,
+      audience: env.googleClientId!,
     });
     const payload = ticket.getPayload();
 
@@ -43,7 +54,7 @@ export async function verifyGoogleCredential(
 
     return {
       googleId: payload.sub,
-      email: payload.email,
+      email: payload.email.trim().toLowerCase(),
       fullName:
         payload.name?.trim() ||
         payload.email.split("@")[0] ||

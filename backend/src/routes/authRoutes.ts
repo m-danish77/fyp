@@ -1,7 +1,8 @@
-import { NextFunction, Response, Router } from "express";
+import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
 import { createRateLimiter } from "../middleware/rateLimit";
+import { asyncHandler } from "../utils/asyncHandler";
 import { PASSWORD_MAX_LENGTH, passwordSchema } from "../utils/passwordPolicy";
 import { verifyGoogleCredential } from "../services/googleAuthService";
 import {
@@ -57,6 +58,20 @@ const resetPasswordSchema = z.object({
   password: passwordSchema,
 });
 
+/** Auth responses contain tokens and personal data, so never cache them. */
+function noStore(_req: Request, res: Response, next: NextFunction) {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+}
+
+const handleProfileUpdate = asyncHandler<AuthenticatedRequest>(
+  async (req, res) => {
+    const parsed = updateProfileSchema.parse(req.body);
+    const updated = await updateUserProfile(req.user!.id, parsed);
+    res.json(updated);
+  }
+);
+
 export const authRouter = Router();
 
 const authRateLimit = createRateLimiter({
@@ -66,121 +81,91 @@ const authRateLimit = createRateLimiter({
   message: "Too many authentication attempts. Please wait a few minutes and try again.",
 });
 
-authRouter.post("/register", authRateLimit, async (req, res: Response, next: NextFunction) => {
-  try {
+authRouter.use(noStore);
+
+authRouter.post(
+  "/register",
+  authRateLimit,
+  asyncHandler(async (req, res) => {
     const parsed = registerSchema.parse(req.body);
     const result = await registerUser(parsed);
     res.status(201).json(result);
-  } catch (error) {
-    next(error);
-  }
-});
+  })
+);
 
-authRouter.post("/login", authRateLimit, async (req, res: Response, next: NextFunction) => {
-  try {
+authRouter.post(
+  "/login",
+  authRateLimit,
+  asyncHandler(async (req, res) => {
     const parsed = loginSchema.parse(req.body);
     const result = await loginUser(parsed);
     res.json(result);
-  } catch (error) {
-    next(error);
-  }
-});
+  })
+);
 
-authRouter.post("/google", authRateLimit, async (req, res: Response, next: NextFunction) => {
-  try {
+authRouter.post(
+  "/google",
+  authRateLimit,
+  asyncHandler(async (req, res) => {
     const parsed = googleLoginSchema.parse(req.body);
     const profile = await verifyGoogleCredential(parsed.credential);
     const result = await loginWithGoogle(profile);
     res.json(result);
-  } catch (error) {
-    next(error);
-  }
-});
+  })
+);
 
 authRouter.get(
   "/verify-email",
   authRateLimit,
-  async (req, res: Response, next: NextFunction) => {
-    try {
-      const parsed = verifyEmailQuerySchema.parse(req.query);
-      const result = await verifyEmailToken(parsed.token);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler(async (req, res) => {
+    const parsed = verifyEmailQuerySchema.parse(req.query);
+    const result = await verifyEmailToken(parsed.token);
+    res.json(result);
+  })
 );
 
 authRouter.post(
   "/resend-verification",
   authRateLimit,
-  async (req, res: Response, next: NextFunction) => {
-    try {
-      const parsed = resendVerificationSchema.parse(req.body);
-      const result = await resendVerificationEmail(parsed.email);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler(async (req, res) => {
+    const parsed = resendVerificationSchema.parse(req.body);
+    const result = await resendVerificationEmail(parsed.email);
+    res.json(result);
+  })
 );
 
 authRouter.get(
   "/me",
   requireAuth,
-  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const profile = await getUserProfile(req.user!.id);
-      res.json(profile);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler<AuthenticatedRequest>(async (req, res) => {
+    const profile = await getUserProfile(req.user!.id);
+    res.json(profile);
+  })
 );
-
-async function handleProfileUpdate(
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction
-) {
-  try {
-    const parsed = updateProfileSchema.parse(req.body);
-    const updated = await updateUserProfile(req.user!.id, parsed);
-    res.json(updated);
-  } catch (error) {
-    next(error);
-  }
-}
 
 authRouter.patch("/profile", requireAuth, handleProfileUpdate);
 
 authRouter.post(
   "/forgot-password",
   authRateLimit,
-  async (req, res: Response, next: NextFunction) => {
-    try {
-      const parsed = forgotPasswordSchema.parse(req.body);
-      const result = await requestPasswordReset(parsed.email);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler(async (req, res) => {
+    const parsed = forgotPasswordSchema.parse(req.body);
+    const result = await requestPasswordReset(parsed.email);
+    res.json(result);
+  })
 );
 
 authRouter.post(
   "/reset-password",
   authRateLimit,
-  async (req, res: Response, next: NextFunction) => {
-    try {
-      const parsed = resetPasswordSchema.parse(req.body);
-      const result = await resetPassword(parsed.token, parsed.password);
-      res.json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
+  asyncHandler(async (req, res) => {
+    const parsed = resetPasswordSchema.parse(req.body);
+    const result = await resetPassword(parsed.token, parsed.password);
+    res.json(result);
+  })
 );
 
 export const userRouter = Router();
+
+userRouter.use(noStore);
 userRouter.patch("/profile", requireAuth, handleProfileUpdate);

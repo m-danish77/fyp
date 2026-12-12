@@ -87,11 +87,16 @@ Enter these under the Render service's **Environment** tab.
 | `DISABLE_REDIS` | Yes | `true` |
 | `DISABLE_MARKET_SIMULATOR` | Yes | `false` on Render |
 | `MARKET_TICK_INTERVAL_MS` | Yes | `15000` |
-| `GOOGLE_CLIENT_ID` | Optional | Only if Google sign-in is used |
+| `GOOGLE_CLIENT_ID` | Yes, for Google sign-in | Web application OAuth client ID; same value as Vercel's `NEXT_PUBLIC_GOOGLE_CLIENT_ID` |
 
 If any of the four `GMAIL_*` variables is missing, the API still boots and
 existing users can sign in, but new account registration is disabled with a
 `503` until email delivery is configured.
+
+Google sign-in also needs `NEXT_PUBLIC_GOOGLE_CLIENT_ID` on the Vercel
+frontend (same Web OAuth client ID). Add the Vercel production origin to the
+client's **Authorized JavaScript origins** and redeploy the frontend after
+changing the value.
 
 `FRONTEND_URL` may contain a comma-separated allowlist, for example:
 
