@@ -41,11 +41,13 @@ function ProfileDetailsForm({
   };
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 px-4 py-8">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">{user.fullName}</h1>
-          <p className="text-sm text-slate-500">
+    <div className="mx-auto w-full max-w-4xl space-y-6 px-3 py-6 sm:px-4 sm:py-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
+        <div className="min-w-0">
+          <h1 className="break-words text-xl font-bold text-slate-900">
+            {user.fullName}
+          </h1>
+          <p className="break-words text-sm text-slate-500">
             {user.email} •{" "}
             <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
               {user.role}
@@ -53,20 +55,20 @@ function ProfileDetailsForm({
           </p>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:justify-end sm:gap-5">
           <Link
             href="/funds"
-            className="text-right transition-opacity hover:opacity-80"
+            className="min-w-0 transition-opacity hover:opacity-80"
           >
-            <div className="text-xs text-slate-500">Virtual Cash Balance →</div>
-            <div className="font-mono text-lg font-bold text-emerald-700">
+            <div className="text-xs text-slate-500">Virtual Cash Balance</div>
+            <div className="whitespace-nowrap font-mono text-lg font-bold text-emerald-700">
               {formatPKR(account?.balance ?? 0)}
             </div>
           </Link>
           <button
             type="button"
             onClick={logout}
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            className="shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
           >
             Sign Out
           </button>
@@ -76,7 +78,7 @@ function ProfileDetailsForm({
       <div className="max-w-xl">
         <form
           onSubmit={handleSaveProfile}
-          className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
+          className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6"
         >
           <h2 className="text-base font-semibold text-slate-900">
             Account Details

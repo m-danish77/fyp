@@ -54,7 +54,7 @@ export function OrderBookPanel({
   );
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+    <div className="@container rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-bold text-slate-900">
@@ -79,12 +79,15 @@ export function OrderBookPanel({
         </div>
       </div>
 
+      {/* Stack the bid/ask ladders until the panel itself is wide enough.
+          Viewport breakpoints are wrong for the dashboard side rail, where a
+          desktop-width screen still leaves roughly 340px for this card. */}
       {loading && !book ? (
         <div className="py-6 text-center text-xs text-slate-400">
           Loading simulated order book...
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2">
           {/* Bids */}
           <div className="overflow-hidden rounded-lg border border-slate-200">
             <div className="grid grid-cols-3 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
@@ -111,10 +114,10 @@ export function OrderBookPanel({
                       {level.ordersCount}
                       {level.userOrdersCount > 0 && (
                         <span
-                          className="ml-1 rounded bg-emerald-100 px-1 text-[10px] font-semibold text-emerald-800"
+                          className="ml-1 rounded bg-emerald-100 px-1 text-[9px] font-semibold text-emerald-800"
                           title="Includes resting user LIMIT order(s)"
                         >
-                          L
+                          Limit
                         </span>
                       )}
                     </span>

@@ -262,32 +262,34 @@ export function OrderTicketPanel({
         </div>
 
         <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs">
-          <div className="flex justify-between text-slate-600">
+          <div className="flex items-start justify-between gap-3 text-slate-600">
             <span>Estimated Order Value</span>
-            <span className="font-mono font-semibold text-slate-900">
+            <span className="whitespace-nowrap font-mono font-semibold text-slate-900">
               {formatPKR(estimatedTotal)}
             </span>
           </div>
 
           {isBuy ? (
             <>
-              <div className="flex justify-between text-slate-500">
+              <div className="flex items-start justify-between gap-3 text-slate-500">
                 <span>Available Buying Power</span>
-                <span className="font-mono font-medium text-slate-700">
+                <span className="whitespace-nowrap font-mono font-medium text-slate-700">
                   {formatPKR(buyingPower)}
                 </span>
               </div>
               {reservedCash > 0 && (
-                <div className="flex justify-between text-slate-400">
+                <div className="flex items-start justify-between gap-3 text-slate-400">
                   <span>Reserved in Open BUYs</span>
-                  <span className="font-mono">{formatPKR(reservedCash)}</span>
+                  <span className="whitespace-nowrap font-mono">
+                    {formatPKR(reservedCash)}
+                  </span>
                 </div>
               )}
             </>
           ) : (
-            <div className="flex justify-between text-slate-500">
+            <div className="flex items-start justify-between gap-3 text-slate-500">
               <span>Unblocked {stock.symbol} Shares</span>
-              <span className="font-mono font-medium text-slate-700">
+              <span className="whitespace-nowrap font-mono font-medium text-slate-700">
                 {unblockedShares} / {ownedShares}
               </span>
             </div>

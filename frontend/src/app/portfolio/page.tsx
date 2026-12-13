@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { TradeCard } from "@/components/TradeCard";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
 import { formatPKR } from "@/data/mockDashboard";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { apiFetch } from "@/lib/api";
+import { formatDateTimeShort } from "@/lib/format";
 import { TradeRecord, TradesListResponse } from "@/types/order";
 
 function formatSignedPKR(value: number): string {
@@ -116,10 +118,10 @@ export default function PortfolioPage() {
   const dayUp = totalDayChange >= 0;
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8">
+    <div className="mx-auto w-full max-w-6xl space-y-5 px-3 py-6 sm:space-y-6 sm:px-4 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">
+          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
             Portfolio &amp; P&amp;L
           </h1>
           <p className="text-sm text-slate-500">
@@ -256,7 +258,7 @@ export default function PortfolioPage() {
 
       {/* Active Holdings Table */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-slate-900">
             Active Holdings ({holdings.length})
           </h2>
@@ -289,98 +291,191 @@ export default function PortfolioPage() {
             </Link>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Symbol</th>
-                  <th className="px-4 py-3 text-right">Shares</th>
-                  <th className="px-4 py-3 text-right">Avg. Cost</th>
-                  <th className="px-4 py-3 text-right">LTP (Day)</th>
-                  <th className="px-4 py-3 text-right">Invested</th>
-                  <th className="px-4 py-3 text-right">Market Value</th>
-                  <th className="px-4 py-3 text-right">Unrealized P&amp;L</th>
-                  <th className="px-4 py-3 text-right">Weight</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {holdings.map((h) => {
-                  const pnlUp = h.unrealizedPnl >= 0;
-                  const stockDayUp = h.dayChange >= 0;
+          <>
+            {/* Phone-friendly holding cards; the nine-column table is only
+                shown from md upward where it fits without clipping. */}
+            <div className="space-y-3 sm:grid sm:grid-cols-2 sm:gap-3 sm:space-y-0 lg:hidden">
+              {holdings.map((h) => {
+                const pnlUp = h.unrealizedPnl >= 0;
+                const stockDayUp = h.dayChange >= 0;
 
-                  return (
-                    <tr key={h.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3">
+                return (
+                  <article
+                    key={h.id}
+                    className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
                         <Link
                           href={`/stocks/${h.symbol}`}
-                          className="font-semibold text-blue-600 hover:underline"
+                          className="text-sm font-bold text-blue-600 hover:underline"
                         >
                           {h.symbol}
                         </Link>
-                        <div className="text-xs text-slate-500">
+                        <div className="mt-0.5 truncate text-xs text-slate-500">
                           {h.stockName}
                         </div>
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
-                        {h.quantity.toLocaleString("en-PK")}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono text-slate-700">
-                        {formatPKR(h.averagePrice)}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono">
-                        <div className="font-semibold text-slate-900">
-                          {formatPKR(h.currentPrice)}
-                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
                         <div
-                          className={`text-[11px] ${
-                            stockDayUp ? "text-emerald-600" : "text-rose-600"
+                          className={`font-mono text-sm font-semibold ${
+                            pnlUp ? "text-emerald-600" : "text-rose-600"
                           }`}
                         >
-                          {stockDayUp ? "+" : ""}
-                          {h.dayChangePercent.toFixed(2)}%
+                          {formatSignedPKR(h.unrealizedPnl)}
                         </div>
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono text-slate-700">
-                        {formatPKR(h.investedValue)}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
-                        {formatPKR(h.currentValue)}
-                      </td>
-                      <td
-                        className={`px-4 py-3 text-right font-mono font-semibold ${
-                          pnlUp ? "text-emerald-600" : "text-rose-600"
-                        }`}
-                      >
-                        <div>{formatSignedPKR(h.unrealizedPnl)}</div>
-                        <div className="text-[11px] font-medium">
+                        <div className="text-[11px] text-slate-500">
                           ({pnlUp ? "+" : ""}
                           {h.unrealizedPnlPercent.toFixed(2)}%)
                         </div>
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono text-xs text-slate-600">
+                      </div>
+                    </div>
+
+                    <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-2 text-[11px]">
+                      <div>
+                        <dt className="text-slate-400">Shares</dt>
+                        <dd className="mt-0.5 font-mono font-semibold text-slate-800">
+                          {h.quantity.toLocaleString("en-PK")}
+                        </dd>
+                      </div>
+                      <div className="text-right">
+                        <dt className="text-slate-400">Avg. Cost</dt>
+                        <dd className="mt-0.5 font-mono text-slate-700">
+                          {formatPKR(h.averagePrice)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-400">LTP (Day)</dt>
+                        <dd className="mt-0.5 font-mono text-slate-700">
+                          {formatPKR(h.currentPrice)}{" "}
+                          <span
+                            className={
+                              stockDayUp ? "text-emerald-600" : "text-rose-600"
+                            }
+                          >
+                            ({stockDayUp ? "+" : ""}
+                            {h.dayChangePercent.toFixed(2)}%)
+                          </span>
+                        </dd>
+                      </div>
+                      <div className="text-right">
+                        <dt className="text-slate-400">Market Value</dt>
+                        <dd className="mt-0.5 font-mono font-semibold text-slate-900">
+                          {formatPKR(h.currentValue)}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
+                      <span>
+                        Invested {formatPKR(h.investedValue)} · Weight{" "}
                         {h.weightPercent.toFixed(1)}%
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Link
-                          href={`/stocks/${h.symbol}`}
-                          className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      </span>
+                      <Link
+                        href={`/stocks/${h.symbol}`}
+                        className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        Trade
+                      </Link>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs lg:block">
+              <table className="w-full min-w-[920px] divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Symbol</th>
+                    <th className="px-4 py-3 text-right">Shares</th>
+                    <th className="px-4 py-3 text-right">Avg. Cost</th>
+                    <th className="px-4 py-3 text-right">LTP (Day)</th>
+                    <th className="px-4 py-3 text-right">Invested</th>
+                    <th className="px-4 py-3 text-right">Market Value</th>
+                    <th className="px-4 py-3 text-right">Unrealized P&amp;L</th>
+                    <th className="px-4 py-3 text-right">Weight</th>
+                    <th className="px-4 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {holdings.map((h) => {
+                    const pnlUp = h.unrealizedPnl >= 0;
+                    const stockDayUp = h.dayChange >= 0;
+
+                    return (
+                      <tr key={h.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3">
+                          <Link
+                            href={`/stocks/${h.symbol}`}
+                            className="font-semibold text-blue-600 hover:underline"
+                          >
+                            {h.symbol}
+                          </Link>
+                          <div className="text-xs text-slate-500">
+                            {h.stockName}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                          {h.quantity.toLocaleString("en-PK")}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-slate-700">
+                          {formatPKR(h.averagePrice)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono">
+                          <div className="font-semibold text-slate-900">
+                            {formatPKR(h.currentPrice)}
+                          </div>
+                          <div
+                            className={`text-[11px] ${
+                              stockDayUp ? "text-emerald-600" : "text-rose-600"
+                            }`}
+                          >
+                            {stockDayUp ? "+" : ""}
+                            {h.dayChangePercent.toFixed(2)}%
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-slate-700">
+                          {formatPKR(h.investedValue)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                          {formatPKR(h.currentValue)}
+                        </td>
+                        <td
+                          className={`px-4 py-3 text-right font-mono font-semibold ${
+                            pnlUp ? "text-emerald-600" : "text-rose-600"
+                          }`}
                         >
-                          Trade
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                          <div>{formatSignedPKR(h.unrealizedPnl)}</div>
+                          <div className="text-[11px] font-medium">
+                            ({pnlUp ? "+" : ""}
+                            {h.unrealizedPnlPercent.toFixed(2)}%)
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-xs text-slate-600">
+                          {h.weightPercent.toFixed(1)}%
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <Link
+                            href={`/stocks/${h.symbol}`}
+                            className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            Trade
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
       {/* Recent Trading History */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-slate-900">
             Recent Trading History
           </h2>
@@ -392,82 +487,75 @@ export default function PortfolioPage() {
           </Link>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Executed At</th>
-                <th className="px-4 py-3">Symbol</th>
-                <th className="px-4 py-3">Side</th>
-                <th className="px-4 py-3 text-right">Quantity</th>
-                <th className="px-4 py-3 text-right">Fill Price</th>
-                <th className="px-4 py-3 text-right">Total Amount</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loadingTrades && recentTrades.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={6}
-                    className="px-4 py-8 text-center text-sm text-slate-500"
-                  >
-                    Loading trading history...
-                  </td>
-                </tr>
-              ) : recentTrades.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={6}
-                    className="px-4 py-8 text-center text-sm text-slate-500"
-                  >
-                    No executed trades recorded yet.
-                  </td>
-                </tr>
-              ) : (
-                recentTrades.map((trade) => (
-                  <tr key={trade.id} className="hover:bg-slate-50/70">
-                    <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500">
-                      {new Date(trade.executedAt).toLocaleString("en-PK", {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </td>
-                    <td className="px-4 py-2.5 font-semibold text-slate-900">
-                      <Link
-                        href={`/stocks/${trade.symbol}`}
-                        className="text-blue-600 hover:underline"
-                      >
-                        {trade.symbol}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <span
-                        className={`rounded px-2 py-0.5 text-xs font-semibold ${
-                          trade.side === "BUY"
-                            ? "bg-blue-50 text-blue-700"
-                            : "bg-rose-50 text-rose-700"
-                        }`}
-                      >
-                        {trade.side}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono text-slate-800">
-                      {trade.quantity.toLocaleString("en-PK")}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono text-slate-700">
-                      {formatPKR(trade.price)}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono font-semibold text-slate-900">
-                      {formatPKR(trade.totalAmount)}
-                    </td>
+        {recentTrades.length === 0 && (
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500 shadow-xs">
+            {loadingTrades
+              ? "Loading trading history..."
+              : "No executed trades recorded yet."}
+          </div>
+        )}
+
+        {recentTrades.length > 0 && (
+          <>
+            <div className="space-y-3 sm:grid sm:grid-cols-2 sm:gap-3 sm:space-y-0 lg:hidden">
+              {recentTrades.map((trade) => (
+                <TradeCard key={trade.id} trade={trade} />
+              ))}
+            </div>
+
+            <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs lg:block">
+              <table className="w-full min-w-[640px] divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Executed At</th>
+                    <th className="px-4 py-3">Symbol</th>
+                    <th className="px-4 py-3">Side</th>
+                    <th className="px-4 py-3 text-right">Quantity</th>
+                    <th className="px-4 py-3 text-right">Fill Price</th>
+                    <th className="px-4 py-3 text-right">Total Amount</th>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {recentTrades.map((trade) => (
+                    <tr key={trade.id} className="hover:bg-slate-50/70">
+                      <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500">
+                        {formatDateTimeShort(trade.executedAt)}
+                      </td>
+                      <td className="px-4 py-2.5 font-semibold text-slate-900">
+                        <Link
+                          href={`/stocks/${trade.symbol}`}
+                          className="text-blue-600 hover:underline"
+                        >
+                          {trade.symbol}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <span
+                          className={`rounded px-2 py-0.5 text-xs font-semibold ${
+                            trade.side === "BUY"
+                              ? "bg-blue-50 text-blue-700"
+                              : "bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          {trade.side}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-slate-800">
+                        {trade.quantity.toLocaleString("en-PK")}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-slate-700">
+                        {formatPKR(trade.price)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-semibold text-slate-900">
+                        {formatPKR(trade.totalAmount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </section>
     </div>
   );

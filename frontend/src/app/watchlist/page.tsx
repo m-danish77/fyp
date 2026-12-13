@@ -113,24 +113,29 @@ export default function WatchlistPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-5 px-4 py-8">
+    <div className="mx-auto w-full max-w-5xl space-y-5 px-3 py-6 sm:px-4 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">My Watchlist</h1>
+          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+            My Watchlist
+          </h1>
           <p className="text-sm text-slate-500">
             Track your saved Pakistani equities with simulated OHLC quotes
             persisted in PostgreSQL.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {availableToAdd.length > 0 && (
-            <form onSubmit={handleQuickAdd} className="flex items-center gap-2">
+            <form
+              onSubmit={handleQuickAdd}
+              className="flex w-full items-center gap-2 sm:w-auto"
+            >
               <select
                 value={selectedToAdd || availableToAdd[0]?.symbol || ""}
                 onChange={(e) => setSelectedToAdd(e.target.value)}
                 aria-label="Select stock to add to watchlist"
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-blue-500 focus:outline-none"
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-blue-500 focus:outline-none sm:flex-none"
               >
                 {availableToAdd.map((s) => (
                   <option key={s.symbol} value={s.symbol}>

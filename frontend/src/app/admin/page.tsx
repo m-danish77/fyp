@@ -469,11 +469,11 @@ export default function AdminPage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-6 px-4 py-8">
+    <div className="mx-auto w-full max-w-7xl space-y-5 px-3 py-6 sm:space-y-6 sm:px-4 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold text-slate-900">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
               Admin Dashboard
             </h1>
             <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-semibold text-purple-800">
@@ -486,7 +486,7 @@ export default function AdminPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="no-scrollbar -mx-3 flex w-full items-center gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:w-auto sm:flex-wrap sm:px-0">
           {(
             [
               ["overview", "Overview & Market"],
@@ -503,7 +503,7 @@ export default function AdminPage() {
                 setActiveTab(tabKey);
                 clearMessages();
               }}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
                 activeTab === tabKey
                   ? "bg-slate-900 text-white"
                   : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -529,7 +529,7 @@ export default function AdminPage() {
       {/* OVERVIEW & MARKET CONTROLS */}
       {activeTab === "overview" && (
         <div className="space-y-6">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
@@ -585,7 +585,7 @@ export default function AdminPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
               <div className="text-xs font-medium text-slate-500">
                 Registered Users
               </div>
@@ -598,7 +598,7 @@ export default function AdminPage() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
               <div className="text-xs font-medium text-slate-500">
                 Simulated Stocks
               </div>
@@ -611,7 +611,7 @@ export default function AdminPage() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
               <div className="text-xs font-medium text-slate-500">
                 Platform Orders
               </div>
@@ -624,7 +624,7 @@ export default function AdminPage() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
               <div className="text-xs font-medium text-slate-500">
                 Executed Trades
               </div>
@@ -639,7 +639,7 @@ export default function AdminPage() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
               <div className="text-xs font-medium text-slate-500">
                 Total Traded Value
               </div>
@@ -651,7 +651,7 @@ export default function AdminPage() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
               <div className="text-xs font-medium text-slate-500">
                 Wallet Ledger Entries
               </div>
@@ -671,7 +671,7 @@ export default function AdminPage() {
         <div className="space-y-6">
           <form
             onSubmit={handleCreateStock}
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5"
           >
             <h2 className="text-sm font-bold text-slate-900">
               Add Simulated PSX Instrument
@@ -729,7 +729,7 @@ export default function AdminPage() {
             </div>
           </form>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-sm font-bold text-slate-900">
                 Stock Instruments ({stocksData?.stocks.length ?? 0})
@@ -739,12 +739,12 @@ export default function AdminPage() {
                 placeholder="Search symbol, company, sector..."
                 value={stockSearch}
                 onChange={(e) => setStockSearch(e.target.value)}
-                className="w-64 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none sm:w-64"
               />
             </div>
 
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-xs">
+              <table className="min-w-[820px] divide-y divide-slate-200 text-xs">
                 <thead className="bg-slate-50 text-left font-semibold text-slate-500">
                   <tr>
                     <th className="px-3 py-2.5">Symbol</th>
@@ -833,7 +833,7 @@ export default function AdminPage() {
 
       {/* USERS MANAGEMENT */}
       {activeTab === "users" && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-bold text-slate-900">
               Platform Users ({usersData?.pagination.total ?? 0})
@@ -847,7 +847,7 @@ export default function AdminPage() {
                   setUserSearch(e.target.value);
                   setUsersPage(1);
                 }}
-                className="w-56 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none sm:w-56"
               />
               <select
                 value={userRoleFilter}
@@ -865,7 +865,7 @@ export default function AdminPage() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-xs">
+            <table className="min-w-[820px] divide-y divide-slate-200 text-xs">
               <thead className="bg-slate-50 text-left font-semibold text-slate-500">
                 <tr>
                   <th className="px-3 py-2.5">User</th>
@@ -985,7 +985,7 @@ export default function AdminPage() {
 
       {/* ORDERS & TRADES */}
       {activeTab === "orders" && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
               {(["orders", "trades"] as const).map((sub) => (
@@ -1040,7 +1040,7 @@ export default function AdminPage() {
 
           {activitySubTab === "orders" ? (
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-xs">
+              <table className="min-w-[820px] divide-y divide-slate-200 text-xs">
                 <thead className="bg-slate-50 text-left font-semibold text-slate-500">
                   <tr>
                     <th className="px-3 py-2.5">Trader</th>
@@ -1122,7 +1122,7 @@ export default function AdminPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-xs">
+              <table className="min-w-[820px] divide-y divide-slate-200 text-xs">
                 <thead className="bg-slate-50 text-left font-semibold text-slate-500">
                   <tr>
                     <th className="px-3 py-2.5">Trader</th>
@@ -1224,7 +1224,7 @@ export default function AdminPage() {
 
       {/* TRANSACTIONS AUDIT */}
       {activeTab === "transactions" && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-bold text-slate-900">
               Virtual Ledger Audit ({txData?.pagination.total ?? 0})
@@ -1238,7 +1238,7 @@ export default function AdminPage() {
                   setTxSearch(e.target.value);
                   setTxPage(1);
                 }}
-                className="w-56 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none sm:w-56"
               />
               <select
                 value={txTypeFilter}
@@ -1259,7 +1259,7 @@ export default function AdminPage() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-xs">
+            <table className="min-w-[820px] divide-y divide-slate-200 text-xs">
               <thead className="bg-slate-50 text-left font-semibold text-slate-500">
                 <tr>
                   <th className="px-3 py-2.5">Trader</th>

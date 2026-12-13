@@ -15,6 +15,8 @@ interface WatchlistSidebarProps {
   onFilterModeChange?: (mode: "all" | "watchlist") => void;
   onToggleWatchlist?: (symbol: string) => void;
   busyWatchlistSymbol?: string | null;
+  /** Lets the mobile drawer use the full viewport height for the list. */
+  listClassName?: string;
 }
 
 export function WatchlistSidebar({
@@ -30,6 +32,7 @@ export function WatchlistSidebar({
   onFilterModeChange,
   onToggleWatchlist,
   busyWatchlistSymbol = null,
+  listClassName = "max-h-72 lg:max-h-[calc(100vh-11rem)]",
 }: WatchlistSidebarProps) {
   const baseStocks =
     filterMode === "watchlist" && watchlistSymbols
@@ -49,7 +52,7 @@ export function WatchlistSidebar({
   const watchlistCount = watchlistSymbols ? watchlistSymbols.size : 0;
 
   return (
-    <aside className="flex w-full flex-col border-b border-slate-200 bg-white lg:w-80 lg:shrink-0 lg:border-b-0 lg:border-r">
+    <aside className="flex min-h-0 w-full flex-1 flex-col bg-white">
       <div className="space-y-2 border-b border-slate-200 p-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -92,11 +95,14 @@ export function WatchlistSidebar({
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           placeholder="Search symbol or company (e.g. OGDC)"
+          aria-label="Search market watchlist"
           className="w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
         />
       </div>
 
-      <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto lg:max-h-[calc(100vh-11rem)]">
+      <div
+        className={`min-h-0 divide-y divide-slate-100 overflow-y-auto ${listClassName}`}
+      >
         {filtered.length === 0 ? (
           <div className="p-6 text-center text-sm text-slate-500">
             {filterMode === "watchlist" && watchlistCount === 0
@@ -170,7 +176,7 @@ export function WatchlistSidebar({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <div className="hidden items-center gap-1 group-hover:flex">
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={(e) => {

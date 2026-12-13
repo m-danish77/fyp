@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { TradeCard } from "@/components/TradeCard";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
 import { formatPKR } from "@/data/mockDashboard";
 import { apiFetch } from "@/lib/api";
+import { formatDateTimeShort } from "@/lib/format";
 import { OrderSide } from "@/types/market";
 import {
   BuyingPowerSummary,
@@ -253,10 +255,10 @@ export default function OrdersPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8">
+    <div className="mx-auto w-full max-w-6xl space-y-5 px-3 py-6 sm:space-y-6 sm:px-4 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">
+          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
             Orders &amp; Executed Trades
           </h1>
           <p className="text-sm text-slate-500">
@@ -264,7 +266,7 @@ export default function OrdersPage() {
             filled trade executions.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/stocks"
             className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
@@ -401,42 +403,124 @@ export default function OrdersPage() {
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Time</th>
-                  <th className="px-4 py-3">Symbol</th>
-                  <th className="px-4 py-3">Side</th>
-                  <th className="px-4 py-3">Type</th>
-                  <th className="px-4 py-3 text-right">Qty (Filled)</th>
-                  <th className="px-4 py-3 text-right">Price</th>
-                  <th className="px-4 py-3 text-right">Value</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {loading && orders.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={9}
-                      className="px-4 py-10 text-center text-sm text-slate-500"
+          {orders.length === 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500 shadow-xs">
+              {loading
+                ? "Loading orders..."
+                : "No orders found matching the selected filters."}
+            </div>
+          )}
+
+          {/* Phones and tablets get order cards so status and the cancel action
+              stay reachable without sideways scrolling through the wide table. */}
+          <div className="space-y-3 lg:hidden">
+            {orders.map((order) => {
+              const canCancel =
+                order.status === "OPEN" || order.status === "PENDING";
+              const displayPrice =
+                order.averageFillPrice ??
+                order.limitPrice ??
+                order.currentMarketPrice;
+              const displayValue =
+                order.averageFillPrice !== null && order.filledQuantity > 0
+                  ? order.averageFillPrice * order.filledQuantity
+                  : order.estimatedValue;
+
+              return (
+                <article
+                  key={order.id}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link
+                        href={`/stocks/${order.symbol}`}
+                        className="text-sm font-bold text-blue-600 hover:underline"
+                      >
+                        {order.symbol}
+                      </Link>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        {formatDateTimeShort(order.createdAt)}
+                      </div>
+                    </div>
+                    <span
+                      className={`inline-block shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                        STATUS_BADGE_CLASSES[order.status]
+                      }`}
                     >
-                      Loading orders...
-                    </td>
-                  </tr>
-                ) : orders.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={9}
-                      className="px-4 py-10 text-center text-sm text-slate-500"
+                      {order.status}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span
+                      className={`rounded px-2 py-0.5 font-semibold ${
+                        order.side === "BUY"
+                          ? "bg-blue-50 text-blue-700"
+                          : "bg-rose-50 text-rose-700"
+                      }`}
                     >
-                      No orders found matching the selected filters.
-                    </td>
+                      {order.side}
+                    </span>
+                    <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
+                      {order.orderType}
+                    </span>
+                    <span className="text-slate-400">
+                      Qty {order.quantity.toLocaleString("en-PK")} (
+                      {order.filledQuantity} filled)
+                    </span>
+                  </div>
+
+                  <dl className="mt-2.5 grid grid-cols-2 gap-2 text-[11px]">
+                    <div>
+                      <dt className="text-slate-400">Price</dt>
+                      <dd className="mt-0.5 font-mono text-slate-700">
+                        {formatPKR(displayPrice)}
+                      </dd>
+                    </div>
+                    <div className="text-right">
+                      <dt className="text-slate-400">Value</dt>
+                      <dd className="mt-0.5 font-mono font-semibold text-slate-900">
+                        {formatPKR(displayValue)}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {canCancel && (
+                    <button
+                      type="button"
+                      disabled={cancellingId === order.id}
+                      onClick={() => handleCancelOrder(order.id)}
+                      className="mt-3 w-full rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                    >
+                      {cancellingId === order.id
+                        ? "Cancelling..."
+                        : "Cancel order"}
+                    </button>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+
+          {orders.length > 0 && (
+            <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs lg:block">
+              <table className="w-full min-w-[860px] divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Time</th>
+                    <th className="px-4 py-3">Symbol</th>
+                    <th className="px-4 py-3">Side</th>
+                    <th className="px-4 py-3">Type</th>
+                    <th className="px-4 py-3 text-right">Qty (Filled)</th>
+                    <th className="px-4 py-3 text-right">Price</th>
+                    <th className="px-4 py-3 text-right">Value</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Action</th>
                   </tr>
-                ) : (
-                  orders.map((order) => {
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {orders.map((order) => {
                     const canCancel =
                       order.status === "OPEN" || order.status === "PENDING";
                     const displayPrice =
@@ -444,19 +528,15 @@ export default function OrdersPage() {
                       order.limitPrice ??
                       order.currentMarketPrice;
                     const displayValue =
-                      order.averageFillPrice !== null && order.filledQuantity > 0
+                      order.averageFillPrice !== null &&
+                      order.filledQuantity > 0
                         ? order.averageFillPrice * order.filledQuantity
                         : order.estimatedValue;
 
                     return (
                       <tr key={order.id} className="hover:bg-slate-50/70">
                         <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">
-                          {new Date(order.createdAt).toLocaleString("en-PK", {
-                            month: "short",
-                            day: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
+                          {formatDateTimeShort(order.createdAt)}
                         </td>
                         <td className="px-4 py-3 font-semibold text-slate-900">
                           <Link
@@ -480,16 +560,16 @@ export default function OrdersPage() {
                         <td className="px-4 py-3 text-xs font-medium text-slate-600">
                           {order.orderType}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-slate-800">
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-slate-800">
                           {order.quantity.toLocaleString("en-PK")}{" "}
                           <span className="text-xs text-slate-400">
                             ({order.filledQuantity})
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-slate-700">
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-slate-700">
                           {formatPKR(displayPrice)}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-slate-900">
                           {formatPKR(displayValue)}
                         </td>
                         <td className="px-4 py-3">
@@ -519,14 +599,14 @@ export default function OrdersPage() {
                         </td>
                       </tr>
                     );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           {orderTotalPages > 1 && (
-            <div className="flex items-center justify-between text-xs text-slate-500">
+            <div className="flex flex-col gap-2 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
               <span>
                 Showing page {orderPage} of {orderTotalPages} ({totalOrders}{" "}
                 total orders)
@@ -626,49 +706,39 @@ export default function OrdersPage() {
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Executed At</th>
-                  <th className="px-4 py-3">Symbol</th>
-                  <th className="px-4 py-3">Side</th>
-                  <th className="px-4 py-3">Order Type</th>
-                  <th className="px-4 py-3 text-right">Quantity</th>
-                  <th className="px-4 py-3 text-right">Fill Price</th>
-                  <th className="px-4 py-3 text-right">Total Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {loading && trades.length === 0 ? (
+          {trades.length === 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500 shadow-xs">
+              {loading
+                ? "Loading executed trades..."
+                : "No executed trades yet. Place a MARKET order to see instant execution."}
+            </div>
+          )}
+
+          <div className="space-y-3 lg:hidden">
+            {trades.map((trade) => (
+              <TradeCard key={trade.id} trade={trade} />
+            ))}
+          </div>
+
+          {trades.length > 0 && (
+            <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs lg:block">
+              <table className="w-full min-w-[720px] divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
-                    <td
-                      colSpan={7}
-                      className="px-4 py-10 text-center text-sm text-slate-500"
-                    >
-                      Loading executed trades...
-                    </td>
+                    <th className="px-4 py-3">Executed At</th>
+                    <th className="px-4 py-3">Symbol</th>
+                    <th className="px-4 py-3">Side</th>
+                    <th className="px-4 py-3">Order Type</th>
+                    <th className="px-4 py-3 text-right">Quantity</th>
+                    <th className="px-4 py-3 text-right">Fill Price</th>
+                    <th className="px-4 py-3 text-right">Total Amount</th>
                   </tr>
-                ) : trades.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-4 py-10 text-center text-sm text-slate-500"
-                    >
-                      No executed trades yet. Place a MARKET order to see instant
-                      execution.
-                    </td>
-                  </tr>
-                ) : (
-                  trades.map((trade) => (
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {trades.map((trade) => (
                     <tr key={trade.id} className="hover:bg-slate-50/70">
                       <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">
-                        {new Date(trade.executedAt).toLocaleString("en-PK", {
-                          month: "short",
-                          day: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                        {formatDateTimeShort(trade.executedAt)}
                       </td>
                       <td className="px-4 py-3 font-semibold text-slate-900">
                         <Link
@@ -692,24 +762,24 @@ export default function OrdersPage() {
                       <td className="px-4 py-3 text-xs font-medium text-slate-600">
                         {trade.orderType}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-slate-800">
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-slate-800">
                         {trade.quantity.toLocaleString("en-PK")}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-slate-700">
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-slate-700">
                         {formatPKR(trade.price)}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-slate-900">
                         {formatPKR(trade.totalAmount)}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           {tradeTotalPages > 1 && (
-            <div className="flex items-center justify-between text-xs text-slate-500">
+            <div className="flex flex-col gap-2 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
               <span>
                 Showing page {tradePage} of {tradeTotalPages} ({totalTradesCount}{" "}
                 total trades)

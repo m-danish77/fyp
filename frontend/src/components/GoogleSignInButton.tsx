@@ -87,9 +87,10 @@ export function GoogleSignInButton({
 
         // Strict Mode and re-renders can run this effect more than once.
         container.replaceChildren();
+        const isDark = document.documentElement.classList.contains("dark");
         window.google.accounts.id.renderButton(container, {
           type: "standard",
-          theme: "outline",
+          theme: isDark ? "filled_black" : "outline",
           size: "large",
           text: mode === "signup" ? "signup_with" : "signin_with",
           shape: "rectangular",

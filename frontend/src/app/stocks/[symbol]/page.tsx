@@ -24,6 +24,25 @@ import {
   StockDetailResponse,
 } from "@/types/market";
 
+function formatCandleTimestamp(
+  value: string,
+  timeframe: ChartTimeframe
+): string {
+  const date = new Date(value);
+  return timeframe === "1D"
+    ? date.toLocaleString("en-PK", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : date.toLocaleDateString("en-PK", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      });
+}
+
 function StockDetailsContent() {
   const params = useParams<{ symbol: string }>();
   const symbolParam = decodeURIComponent(params?.symbol ?? "OGDC").toUpperCase();
@@ -115,7 +134,7 @@ function StockDetailsContent() {
   const recentCandles = [...candles].reverse().slice(0, 10);
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8">
+    <div className="mx-auto w-full max-w-6xl space-y-5 px-3 py-6 sm:space-y-6 sm:px-4 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-500">
           <Link href="/stocks" className="hover:text-blue-600">
@@ -152,8 +171,8 @@ function StockDetailsContent() {
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-2">
+      <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-3">
+        <div className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6 lg:col-span-2">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -250,14 +269,36 @@ function StockDetailsContent() {
               </div>
             </div>
           </div>
+        </div>
 
-          {recentCandles.length > 0 && (
-            <div className="pt-2">
-              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Recent Simulated OHLC Sessions ({timeframe})
-              </h2>
-              <div className="overflow-x-auto rounded-lg border border-slate-200">
-                <table className="min-w-full divide-y divide-slate-200 text-xs">
+        <div className="space-y-6 lg:col-start-3 lg:row-span-2 lg:row-start-1">
+          <OrderTicketPanel
+            key={stock.symbol}
+            stock={stock}
+            side={orderSide}
+            onSideChange={setOrderSide}
+            availableCash={account?.balance ?? INITIAL_VIRTUAL_CASH_PKR}
+            onOrderSuccess={() => {
+              setBookRefreshCount((c) => c + 1);
+            }}
+          />
+          <OrderBookPanel
+            symbol={stock.symbol}
+            currentPrice={stock.price}
+            refreshTrigger={bookRefreshCount}
+          />
+        </div>
+
+        {/* Below the chart on desktop, but after the order ticket on phones so
+            the primary action is not buried under ten history rows. */}
+        {recentCandles.length > 0 && (
+          <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6 lg:col-span-2 lg:col-start-1 lg:row-start-2">
+            <h2 className="mb-3 text-sm font-semibold text-slate-900">
+              Recent Simulated OHLC Sessions ({timeframe})
+            </h2>
+            <div className="overflow-hidden rounded-lg border border-slate-200">
+              <div className="overflow-x-auto">
+                <table className="hidden min-w-[560px] divide-y divide-slate-200 text-xs sm:table">
                   <thead className="bg-slate-50 text-left font-semibold text-slate-500">
                     <tr>
                       <th className="px-3 py-2">Date / Time</th>
@@ -271,22 +312,8 @@ function StockDetailsContent() {
                   <tbody className="divide-y divide-slate-100 font-mono">
                     {recentCandles.map((c) => (
                       <tr key={c.recordedAt} className="hover:bg-slate-50">
-                        <td className="px-3 py-2 font-sans text-slate-600">
-                          {timeframe === "1D"
-                            ? new Date(c.recordedAt).toLocaleString("en-PK", {
-                                month: "short",
-                                day: "numeric",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })
-                            : new Date(c.recordedAt).toLocaleDateString(
-                                "en-PK",
-                                {
-                                  year: "numeric",
-                                  month: "short",
-                                  day: "numeric",
-                                }
-                              )}
+                        <td className="whitespace-nowrap px-3 py-2 font-sans text-slate-600">
+                          {formatCandleTimestamp(c.recordedAt, timeframe)}
                         </td>
                         <td className="px-3 py-2 text-right">
                           {c.open.toFixed(2)}
@@ -308,27 +335,52 @@ function StockDetailsContent() {
                   </tbody>
                 </table>
               </div>
-            </div>
-          )}
-        </div>
 
-        <div className="space-y-6">
-          <OrderTicketPanel
-            key={stock.symbol}
-            stock={stock}
-            side={orderSide}
-            onSideChange={setOrderSide}
-            availableCash={account?.balance ?? INITIAL_VIRTUAL_CASH_PKR}
-            onOrderSuccess={() => {
-              setBookRefreshCount((c) => c + 1);
-            }}
-          />
-          <OrderBookPanel
-            symbol={stock.symbol}
-            currentPrice={stock.price}
-            refreshTrigger={bookRefreshCount}
-          />
-        </div>
+              {/* Phones show each session as a compact card: no sideways
+                  scrolling and the close price is always visible. */}
+              <div className="divide-y divide-slate-100 sm:hidden">
+                {recentCandles.map((c) => (
+                  <article key={c.recordedAt} className="px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs text-slate-600">
+                        {formatCandleTimestamp(c.recordedAt, timeframe)}
+                      </span>
+                      <span className="font-mono text-xs font-semibold text-slate-900">
+                        {c.close.toFixed(2)}
+                      </span>
+                    </div>
+                    <dl className="mt-1 grid grid-cols-4 gap-2 font-mono text-[11px]">
+                      <div>
+                        <dt className="font-sans text-slate-400">Open</dt>
+                        <dd className="mt-0.5 text-slate-700">
+                          {c.open.toFixed(2)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="font-sans text-slate-400">High</dt>
+                        <dd className="mt-0.5 text-emerald-700">
+                          {c.high.toFixed(2)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="font-sans text-slate-400">Low</dt>
+                        <dd className="mt-0.5 text-rose-700">
+                          {c.low.toFixed(2)}
+                        </dd>
+                      </div>
+                      <div className="text-right">
+                        <dt className="font-sans text-slate-400">Volume</dt>
+                        <dd className="mt-0.5 text-slate-600">
+                          {c.volume.toLocaleString("en-PK")}
+                        </dd>
+                      </div>
+                    </dl>
+                  </article>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatPKR } from "@/data/mockDashboard";
 import { ChartTimeframe, PriceCandle } from "@/types/market";
 
@@ -14,10 +14,10 @@ interface PriceChartProps {
   referencePrice?: number;
 }
 
-const UP_COLOR = "#10b981";
-const DOWN_COLOR = "#ef4444";
-const MA_COLOR = "#8b5cf6";
-const REFERENCE_COLOR = "#94a3b8";
+const UP_COLOR = "var(--chart-up)";
+const DOWN_COLOR = "var(--chart-down)";
+const MA_COLOR = "var(--chart-ma)";
+const REFERENCE_COLOR = "var(--chart-reference)";
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -69,6 +69,28 @@ export function PriceChart({
   referencePrice,
 }: PriceChartProps) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const [chartWidth, setChartWidth] = useState(760);
+  const observerRef = useRef<ResizeObserver | null>(null);
+
+  // The SVG uses a viewBox for crisp, resolution-independent rendering. Match
+  // the viewBox width to the rendered container so axis labels stay legible on
+  // phones instead of being scaled down with a desktop-sized drawing.
+  const attachContainerRef = useCallback((node: HTMLDivElement | null) => {
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+    if (!node) return;
+
+    const observer = new ResizeObserver((entries) => {
+      const measured = entries[0]?.contentRect.width ?? 0;
+      if (measured > 0) {
+        setChartWidth(Math.round(clamp(measured, 280, 960)));
+      }
+    });
+    observer.observe(node);
+    observerRef.current = observer;
+  }, []);
+
+  useEffect(() => () => observerRef.current?.disconnect(), []);
 
   const hasCandles = Boolean(candles && candles.length > 0);
   const normalizedCandles: PriceCandle[] = hasCandles
@@ -85,7 +107,10 @@ export function PriceChart({
 
   if (loading && normalizedCandles.length === 0) {
     return (
-      <div className="flex h-64 w-full items-center justify-center rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-500">
+      <div
+        ref={attachContainerRef}
+        className="flex h-56 w-full items-center justify-center rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-500 sm:h-64"
+      >
         Loading simulated {timeframe} price history for {symbol}...
       </div>
     );
@@ -93,7 +118,10 @@ export function PriceChart({
 
   if (normalizedCandles.length === 0) {
     return (
-      <div className="flex h-64 w-full items-center justify-center rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-500">
+      <div
+        ref={attachContainerRef}
+        className="flex h-56 w-full items-center justify-center rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-500 sm:h-64"
+      >
         No simulated price history available for {symbol}.
       </div>
     );
@@ -103,15 +131,17 @@ export function PriceChart({
   const showVolume =
     !isLineMode && normalizedCandles.some((candle) => candle.volume > 0);
 
-  // Chart geometry. The volume pane only takes space when there is volume data.
-  const width = 760;
-  const height = showVolume ? 380 : 320;
-  const marginTop = 18;
-  const marginRight = 78;
-  const marginBottom = 28;
-  const marginLeft = 14;
-  const volumeHeight = 56;
-  const volumeGap = 16;
+  // Chart geometry. The viewBox width follows the rendered container so the
+  // drawing stays legible on small screens; the height drops a little there too.
+  const compact = chartWidth < 520;
+  const width = chartWidth;
+  const height = showVolume ? (compact ? 300 : 380) : compact ? 250 : 320;
+  const marginTop = compact ? 14 : 18;
+  const marginRight = compact ? 66 : 78;
+  const marginBottom = compact ? 26 : 28;
+  const marginLeft = compact ? 8 : 14;
+  const volumeHeight = compact ? 42 : 56;
+  const volumeGap = compact ? 10 : 16;
 
   const priceTop = marginTop;
   const priceBottom =
@@ -224,7 +254,7 @@ export function PriceChart({
 
   const xTickIndexes = Array.from(
     new Set(
-      [0, 0.25, 0.5, 0.75, 1].map((ratio) =>
+      (compact ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((ratio) =>
         Math.round((normalizedCandles.length - 1) * ratio)
       )
     )
@@ -250,7 +280,10 @@ export function PriceChart({
   };
 
   return (
-    <div className="w-full rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+    <div
+      ref={attachContainerRef}
+      className="w-full rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 sm:p-3"
+    >
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-slate-700">
@@ -391,12 +424,23 @@ export function PriceChart({
               strokeWidth="1"
               strokeDasharray="6 4"
             />
+            {/* Keep the reference label in the axis gutter so it never sits on
+                top of candles or the previous-close line itself. */}
+            <rect
+              x={plotRight + 2}
+              y={referenceY - 6.5}
+              width={compact ? 58 : 68}
+              height={13}
+              rx="3"
+              fill="var(--chart-grid)"
+            />
             <text
-              x={plotLeft + 4}
-              y={referenceY - 4}
-              className="fill-slate-400 text-[9px]"
+              x={plotRight + 5}
+              y={referenceY}
+              dominantBaseline="middle"
+              className="fill-slate-500 text-[8px]"
             >
-              Prev close {formatAxisPrice(referencePrice ?? 0)}
+              Prev {formatAxisPrice(referencePrice ?? 0)}
             </text>
           </g>
         )}
@@ -534,18 +578,22 @@ export function PriceChart({
           <rect
             x={plotRight + 3}
             y={activeY - 8.5}
-            width={70}
+            width={compact ? 56 : 70}
             height={17}
             rx="3"
             fill={activeColor}
           />
           <text
-            x={plotRight + 38}
+            x={plotRight + 3 + (compact ? 28 : 35)}
             y={activeY + 0.5}
             textAnchor="middle"
             dominantBaseline="middle"
             fill="white"
-            className="text-[10px] font-semibold"
+            className={
+              compact
+                ? "text-[9px] font-semibold"
+                : "text-[10px] font-semibold"
+            }
           >
             {activeCandle.close.toFixed(2)}
           </text>
