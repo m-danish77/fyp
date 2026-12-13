@@ -15,7 +15,8 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "prisma db seed",
-    "prisma:studio": "prisma studio"
+    "prisma:studio": "prisma studio",
+    "prices:refresh": "tsx scripts/refreshStockPrices.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

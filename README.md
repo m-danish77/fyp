@@ -65,7 +65,7 @@ npm run dev            # http://localhost:3000
 Standard trader accounts can be registered directly at `/register` and automatically receive Rs. 1,000,000.00 in virtual PKR.
 
 ### Seeded Market Universe
-`npx prisma db seed` loads **80 simulated PSX equities across 21 sectors** — banks, oil & gas, refinery, cement, fertilizer, power, textiles, automobiles, technology, pharmaceuticals, food, insurance, steel, and more. Seeding is non-destructive: re-running it adds any missing symbols without overwriting live simulated prices, volumes, or candles.
+`npx prisma db seed` loads **78 simulated PSX equities across 21 sectors** - banks, oil & gas, refinery, cement, fertilizer, power, textiles, automobiles, technology, pharmaceuticals, food, insurance, steel, and more. Seeding is non-destructive: re-running it adds any missing symbols without overwriting live simulated prices, volumes, or candles.
 
 ### Google Sign-In
 The **Continue with Google** button is enabled on the login and registration pages. Google Identity Services returns an ID token, the backend verifies it, existing password accounts are linked by their verified Google email, and first-time Google users receive the same Rs. 1,000,000 virtual wallet. Google sign-in also marks the email as verified.
