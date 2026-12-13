@@ -18,25 +18,26 @@
 }
 
 /*
- * Dark palette — "Graphite & Jade"
+ * Dark palette — "Graphite & Blue"
  * ---------------------------------------------------------------------------
- * Near-black neutral surfaces with a restrained teal accent. The slate scale
- * is remapped at the token level, so every existing slate utility (background,
- * text, border, divide, hover, focus, disabled and alpha variants) follows the
- * theme without per-component `dark:` classes. Semantic colours keep their
- * meaning: jade for gains, coral for losses and amber for warnings.
+ * Near-black neutral surfaces that keep the product's blue identity: the brand
+ * accent stays blue, only brightened so it reads on dark surfaces. The slate
+ * scale is remapped at the token level, so every existing slate utility
+ * (background, text, border, divide, hover, focus, disabled and alpha variants)
+ * follows the theme without per-component `dark:` classes. Semantic colours
+ * keep their meaning: green for gains, rose for losses and amber for warnings.
  */
 .dark {
   --background: #0b0f13;
   --foreground: #eef3f6;
   --app-background-image: radial-gradient(
       70rem 42rem at 12% -12%,
-      rgba(45, 212, 191, 0.07),
+      rgba(59, 130, 246, 0.08),
       transparent 62%
     ),
     radial-gradient(
       52rem 34rem at 108% 2%,
-      rgba(125, 211, 252, 0.035),
+      rgba(96, 165, 250, 0.045),
       transparent 58%
     );
 
@@ -50,9 +51,9 @@
   --text-secondary: #cbd4dc;
   --text-muted: #93a1ae;
   --text-faint: #667583;
-  --accent: #2dd4bf;
-  --accent-strong: #0f766e;
-  --accent-soft: rgba(45, 212, 191, 0.1);
+  --accent: #3b82f6;
+  --accent-strong: #1d4ed8;
+  --accent-soft: rgba(59, 130, 246, 0.12);
 
   --chart-grid: #25303a;
   --chart-crosshair: #667583;
@@ -79,18 +80,19 @@
   /*
    * Accent scale. The dark shades (600+) are used as button backgrounds;
    * matching text colours are overridden below so links stay readable.
+   * Values stay blue (never teal) so dark mode reads as the same product.
    */
-  --color-blue-50: rgba(45, 212, 191, 0.1);
-  --color-blue-100: rgba(45, 212, 191, 0.18);
-  --color-blue-200: rgba(45, 212, 191, 0.3);
-  --color-blue-300: rgba(45, 212, 191, 0.44);
-  --color-blue-400: #2dd4bf;
-  --color-blue-500: #14b8a6;
-  --color-blue-600: #0f766e;
-  --color-blue-700: #115e59;
-  --color-blue-800: #134e4a;
-  --color-blue-900: #042f2e;
-  --color-blue-950: #ccfbf1;
+  --color-blue-50: rgba(96, 165, 250, 0.12);
+  --color-blue-100: rgba(96, 165, 250, 0.2);
+  --color-blue-200: rgba(96, 165, 250, 0.32);
+  --color-blue-300: rgba(96, 165, 250, 0.48);
+  --color-blue-400: #60a5fa;
+  --color-blue-500: #3b82f6;
+  --color-blue-600: #2563eb;
+  --color-blue-700: #1d4ed8;
+  --color-blue-800: #1e40af;
+  --color-blue-900: #1e3a8a;
+  --color-blue-950: #dbeafe;
 
   --color-emerald-50: rgba(52, 211, 153, 0.1);
   --color-emerald-100: rgba(52, 211, 153, 0.18);
@@ -174,14 +176,14 @@ body {
   color: #5d6a77;
 }
 .dark .text-blue-600 {
-  color: #5eead4;
+  color: #93c5fd;
 }
 .dark .text-blue-700 {
-  color: #99f6e4;
+  color: #bfdbfe;
 }
 .dark .text-blue-800,
 .dark .text-blue-950 {
-  color: #ccfbf1;
+  color: #dbeafe;
 }
 .dark .text-emerald-600 {
   color: #34d399;
@@ -225,10 +227,10 @@ body {
 
 /* Hover text in the accent colour needs the light variant too. */
 .dark .hover\:text-blue-600:hover {
-  color: #99f6e4;
+  color: #bfdbfe;
 }
 .dark .hover\:text-blue-700:hover {
-  color: #ccfbf1;
+  color: #dbeafe;
 }
 .dark .hover\:text-amber-500:hover {
   color: #fcd34d;
@@ -237,7 +239,7 @@ body {
   color: #fde68a;
 }
 .dark .group:hover .group-hover\:text-blue-600 {
-  color: #5eead4;
+  color: #93c5fd;
 }
 
 /* Native form controls */
@@ -263,10 +265,10 @@ body {
 
 /* Selection, focus and scrollbar polish */
 ::selection {
-  background-color: rgba(20, 184, 166, 0.28);
+  background-color: rgba(37, 99, 235, 0.24);
 }
 .dark ::selection {
-  background-color: rgba(45, 212, 191, 0.28);
+  background-color: rgba(59, 130, 246, 0.32);
   color: #f8fafc;
 }
 :focus-visible {
