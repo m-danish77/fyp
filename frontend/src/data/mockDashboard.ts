@@ -1,4 +1,4 @@
-import type { ChartTimeframe, IndexPreview, StockPreview } from "@/types/market";
+import type { IndexPreview, StockPreview } from "@/types/market";
 
 export const INITIAL_VIRTUAL_CASH_PKR = 1_000_000;
 
@@ -105,41 +105,6 @@ export const FALLBACK_STOCKS: StockPreview[] = [
     isSimulated: true,
   },
 ];
-
-/**
- * Generates deterministic simulated chart points anchored between previousClose and current price
- * so Step 1 chart previews stay consistent across server/client renders.
- */
-export function buildSimulatedSeries(
-  stock: StockPreview,
-  timeframe: ChartTimeframe
-): number[] {
-  const counts: Record<ChartTimeframe, number> = {
-    "1D": 16,
-    "1W": 20,
-    "1M": 24,
-  };
-  const count = counts[timeframe];
-  const spread = Math.max(stock.high - stock.low, stock.price * 0.015);
-  const baseStart =
-    timeframe === "1D"
-      ? stock.previousClose
-      : stock.previousClose * (timeframe === "1W" ? 0.985 : 0.96);
-
-  const seedOffset = stock.symbol
-    .split("")
-    .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-
-  return Array.from({ length: count }, (_, idx) => {
-    if (idx === count - 1) return stock.price;
-    const progress = idx / (count - 1);
-    const linear = baseStart + (stock.price - baseStart) * progress;
-    const wave =
-      Math.sin((idx + seedOffset * 0.3) * 0.85) * spread * 0.25 +
-      Math.cos((idx + seedOffset) * 0.45) * spread * 0.12;
-    return Number((linear + wave * (1 - progress * 0.6)).toFixed(2));
-  });
-}
 
 export function formatPKR(value: number): string {
   return `Rs. ${value.toLocaleString("en-PK", {

@@ -3,6 +3,7 @@ import { MarketDataProvider } from "./types";
 
 export type {
   HistoryRange,
+  HistorySource,
   MarketDataProvider,
   MarketIndexQuote,
   MarketOverviewResult,
@@ -10,6 +11,8 @@ export type {
   PriceCandleDTO,
   StockHistoryResult,
 } from "./types";
+export { HISTORY_RANGES, HISTORY_RANGE_CONFIG } from "./historyRange";
+export { buildSyntheticHistory } from "./syntheticHistory";
 export { formatStockQuote } from "./postgresMarketProvider";
 
 /**

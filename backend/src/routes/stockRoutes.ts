@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
-import { HistoryRange, marketDataService } from "../services/marketData";
+import {
+  HISTORY_RANGES,
+  HistoryRange,
+  marketDataService,
+} from "../services/marketData";
 import { getStockOrderBook } from "../services/orderService";
 import { asyncHandler } from "../utils/asyncHandler";
 
@@ -10,7 +14,9 @@ const listStocksQuerySchema = z.object({
 });
 
 const historyQuerySchema = z.object({
-  range: z.enum(["1D", "1W", "1M"]).default("1M"),
+  range: z
+    .enum(HISTORY_RANGES as [HistoryRange, ...HistoryRange[]])
+    .default("1M"),
 });
 
 export const stockRouter = Router();

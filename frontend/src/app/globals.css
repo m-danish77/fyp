@@ -13,6 +13,7 @@
   --chart-up: #10b981;
   --chart-down: #ef4444;
   --chart-ma: #8b5cf6;
+  --chart-ma-slow: #f59e0b;
   --chart-reference: #94a3b8;
 }
 
@@ -59,6 +60,7 @@
   --chart-up: #34d399;
   --chart-down: #fb7185;
   --chart-ma: #a78bfa;
+  --chart-ma-slow: #fbbf24;
   --chart-reference: #6b7c8b;
 
   /* Neutral scale: surfaces, borders and readable text. */

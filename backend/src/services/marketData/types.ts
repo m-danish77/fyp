@@ -1,4 +1,19 @@
-export type HistoryRange = "1D" | "1W" | "1M";
+export type HistoryRange =
+  | "1m"
+  | "5m"
+  | "1h"
+  | "4h"
+  | "1D"
+  | "1W"
+  | "1M"
+  | "1Y";
+
+/**
+ * Where a history response came from. Database-backed series are seeded or
+ * simulator-generated candles; the model series is generated on the fly for
+ * windows the database does not cover at a useful resolution.
+ */
+export type HistorySource = "PRICE_HISTORY" | "SIMULATED_MODEL";
 
 export interface MarketQuote {
   id: string;
@@ -40,6 +55,7 @@ export interface StockHistoryResult {
   stock: MarketQuote;
   range: HistoryRange;
   candles: PriceCandleDTO[];
+  source: HistorySource;
   isSimulated: true;
 }
 

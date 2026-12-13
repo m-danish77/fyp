@@ -5,7 +5,19 @@ export type DashboardTab =
   | "positions"
   | "funds";
 
-export type ChartTimeframe = "1D" | "1W" | "1M";
+export type ChartTimeframe =
+  | "1m"
+  | "5m"
+  | "1h"
+  | "4h"
+  | "1D"
+  | "1W"
+  | "1M"
+  | "1Y";
+
+export type ChartType = "candles" | "line";
+
+export type HistorySource = "PRICE_HISTORY" | "SIMULATED_MODEL";
 
 export type OrderSide = "BUY" | "SELL";
 export type OrderType = "MARKET" | "LIMIT";
@@ -56,6 +68,7 @@ export interface StockHistoryResponse {
   stock: MarketQuote;
   range: ChartTimeframe;
   candles: PriceCandle[];
+  source?: HistorySource;
   isSimulated: boolean;
 }
 

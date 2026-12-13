@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { buildSimulatedSeries } from "@/data/mockDashboard";
+import { buildSimulatedCandles } from "@/lib/chart";
 import { apiFetch } from "@/lib/api";
 import {
   ChartTimeframe,
@@ -34,51 +34,19 @@ export function useStockHistory(
 
     async function loadHistory() {
       setLoading(true);
+      setCandles([]);
       try {
         const data = await apiFetch<StockHistoryResponse>(
           `/api/stocks/${encodeURIComponent(symbol)}/history?range=${range}`
         );
         if (!active) return;
         setCandles(data.candles);
-        setIsDatabaseHistory(true);
+        setIsDatabaseHistory(data.source !== "SIMULATED_MODEL");
       } catch {
         if (!active) return;
         const currentStock = stockRef.current;
         if (!currentStock) return;
-        const fallbackPoints = buildSimulatedSeries(currentStock, range);
-        const now = Date.now();
-        const stepMs =
-          range === "1D" ? 20 * 60 * 1000 : 24 * 60 * 60 * 1000;
-        const synthetic: PriceCandle[] = fallbackPoints.map((close, idx) => {
-          const open = idx === 0 ? currentStock.open : fallbackPoints[idx - 1];
-          const spread = Math.max(
-            currentStock.high - currentStock.low,
-            currentStock.price * 0.01
-          );
-          const wick = Math.max(currentStock.price * 0.0025, spread * 0.05);
-          const high =
-            Math.max(open, close) + wick * (0.5 + ((idx * 7) % 5) / 5);
-          const low = Math.max(
-            0.01,
-            Math.min(open, close) - wick * (0.5 + ((idx * 11) % 5) / 5)
-          );
-          const averageVolume = currentStock.volume / fallbackPoints.length;
-
-          return {
-            open,
-            high,
-            low,
-            close,
-            volume: Math.round(
-              averageVolume * (0.55 + ((idx * 37) % 90) / 100)
-            ),
-            timeframe: range === "1D" ? "M15" : "D1",
-            recordedAt: new Date(
-              now - (fallbackPoints.length - 1 - idx) * stepMs
-            ).toISOString(),
-          };
-        });
-        setCandles(synthetic);
+        setCandles(buildSimulatedCandles(currentStock, range));
         setIsDatabaseHistory(false);
       } finally {
         if (active) setLoading(false);

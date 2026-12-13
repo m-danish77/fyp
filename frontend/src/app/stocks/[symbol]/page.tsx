@@ -6,6 +6,7 @@ import { Suspense, useEffect, useState } from "react";
 import { OrderBookPanel } from "@/components/OrderBookPanel";
 import { OrderTicketPanel } from "@/components/OrderTicketPanel";
 import { PriceChart } from "@/components/PriceChart";
+import { TimeframeSelector } from "@/components/TimeframeSelector";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
 import {
@@ -17,31 +18,13 @@ import { useStockHistory } from "@/hooks/useStockHistory";
 import { toMarketQuote } from "@/hooks/useStocks";
 import { useWatchlist } from "@/hooks/useWatchlist";
 import { apiFetch } from "@/lib/api";
+import { getTimeframeLabel, getTooltipLabel } from "@/lib/chart";
 import {
   ChartTimeframe,
   MarketQuote,
   OrderSide,
   StockDetailResponse,
 } from "@/types/market";
-
-function formatCandleTimestamp(
-  value: string,
-  timeframe: ChartTimeframe
-): string {
-  const date = new Date(value);
-  return timeframe === "1D"
-    ? date.toLocaleString("en-PK", {
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : date.toLocaleDateString("en-PK", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-}
 
 function StockDetailsContent() {
   const params = useParams<{ symbol: string }>();
@@ -208,25 +191,10 @@ function StockDetailsContent() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-slate-500">
               {isDatabaseHistory
-                ? "Loaded from PostgreSQL simulated price history"
-                : "Offline simulated preview series"}
+                ? "Stored simulated candles · PostgreSQL price history"
+                : "Simulated price model series"}
             </span>
-            <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
-              {(["1D", "1W", "1M"] as const).map((tf) => (
-                <button
-                  key={tf}
-                  type="button"
-                  onClick={() => setTimeframe(tf)}
-                  className={`rounded px-2.5 py-1 text-xs font-medium ${
-                    timeframe === tf
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-500 hover:text-slate-800"
-                  }`}
-                >
-                  {tf}
-                </button>
-              ))}
-            </div>
+            <TimeframeSelector value={timeframe} onChange={setTimeframe} />
           </div>
 
           <PriceChart
@@ -294,7 +262,7 @@ function StockDetailsContent() {
         {recentCandles.length > 0 && (
           <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6 lg:col-span-2 lg:col-start-1 lg:row-start-2">
             <h2 className="mb-3 text-sm font-semibold text-slate-900">
-              Recent Simulated OHLC Sessions ({timeframe})
+              Recent Simulated OHLC Sessions ({getTimeframeLabel(timeframe)})
             </h2>
             <div className="overflow-hidden rounded-lg border border-slate-200">
               <div className="overflow-x-auto">
@@ -313,7 +281,7 @@ function StockDetailsContent() {
                     {recentCandles.map((c) => (
                       <tr key={c.recordedAt} className="hover:bg-slate-50">
                         <td className="whitespace-nowrap px-3 py-2 font-sans text-slate-600">
-                          {formatCandleTimestamp(c.recordedAt, timeframe)}
+                          {getTooltipLabel(c.recordedAt, timeframe)}
                         </td>
                         <td className="px-3 py-2 text-right">
                           {c.open.toFixed(2)}
@@ -343,7 +311,7 @@ function StockDetailsContent() {
                   <article key={c.recordedAt} className="px-3 py-2.5">
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-xs text-slate-600">
-                        {formatCandleTimestamp(c.recordedAt, timeframe)}
+                        {getTooltipLabel(c.recordedAt, timeframe)}
                       </span>
                       <span className="font-mono text-xs font-semibold text-slate-900">
                         {c.close.toFixed(2)}

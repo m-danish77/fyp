@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { OrderBookPanel } from "@/components/OrderBookPanel";
 import { OrderTicketPanel } from "@/components/OrderTicketPanel";
 import { PriceChart } from "@/components/PriceChart";
+import { TimeframeSelector } from "@/components/TimeframeSelector";
 import { WatchlistSidebar } from "@/components/WatchlistSidebar";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -324,28 +325,16 @@ export function TradingDashboard() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-slate-500">
                 {isDatabaseHistory
-                  ? "Historical OHLC Series (PostgreSQL)"
-                  : "Simulated Timeframe Preview"}
+                  ? "Historical OHLC series · stored candles"
+                  : "Simulated price model series"}
               </span>
-              <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
-                {(["1D", "1W", "1M"] as const).map((tf) => (
-                  <button
-                    key={tf}
-                    type="button"
-                    onClick={() => setTimeframe(tf)}
-                    className={`rounded px-2.5 py-1 text-xs font-medium ${
-                      timeframe === tf
-                        ? "bg-white text-slate-900 shadow-xs"
-                        : "text-slate-500 hover:text-slate-800"
-                    }`}
-                  >
-                    {tf}
-                  </button>
-                ))}
-              </div>
+              <TimeframeSelector
+                value={timeframe}
+                onChange={setTimeframe}
+              />
             </div>
 
             <PriceChart

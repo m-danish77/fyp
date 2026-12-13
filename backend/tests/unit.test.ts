@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { OrderSide, OrderType, Prisma, Stock, UserRole } from "@prisma/client";
-import { formatStockQuote } from "../src/services/marketData";
+import { formatStockQuote, HISTORY_RANGE_CONFIG } from "../src/services/marketData";
+import { buildSyntheticHistory } from "../src/services/marketData";
+import type { HistoryRange, MarketQuote } from "../src/services/marketData";
 import { buildSimulatedIndices } from "../src/services/marketSimulator";
 import { isOrderImmediatelyExecutable } from "../src/services/tradingEngine";
 import { createRateLimiter } from "../src/middleware/rateLimit";
@@ -117,6 +119,56 @@ describe("Market Data & Simulator Helpers", () => {
     assert.equal(activeIndices.length, 2);
     assert.equal(activeIndices[0]?.changePercent, 5);
     assert.ok(Number.isFinite(activeIndices[0]?.value ?? NaN));
+  });
+
+  it("builds a complete synthetic candle series for every chart range", () => {
+    const quote: MarketQuote = {
+      id: "1",
+      symbol: "OGDC",
+      name: "OGDC",
+      sector: "Energy",
+      price: 238.56,
+      previousClose: 236.7,
+      open: 237.6,
+      high: 239.2,
+      low: 236.1,
+      change: 1.86,
+      changePercent: 0.79,
+      volume: 1_250_000,
+      isActive: true,
+      isSimulated: true,
+      updatedAt: new Date().toISOString(),
+    };
+
+    for (const range of Object.keys(HISTORY_RANGE_CONFIG) as HistoryRange[]) {
+      const config = HISTORY_RANGE_CONFIG[range];
+      const candles = buildSyntheticHistory(quote, range);
+
+      assert.equal(candles.length, config.candleCount, range);
+      assert.equal(candles.at(-1)?.close, quote.price, range);
+      assert.equal(candles.at(-1)?.timeframe, config.timeframe, range);
+
+      candles.forEach((candle, index) => {
+        assert.ok(
+          candle.high >= Math.max(candle.open, candle.close),
+          `${range} high`
+        );
+        assert.ok(
+          candle.low <= Math.min(candle.open, candle.close),
+          `${range} low`
+        );
+        assert.ok(candle.low > 0 && candle.volume > 0, `${range} magnitude`);
+
+        if (index > 0) {
+          assert.equal(candle.open, candles[index - 1].close, range);
+          assert.ok(
+            new Date(candle.recordedAt).getTime() >
+              new Date(candles[index - 1].recordedAt).getTime(),
+            `${range} order`
+          );
+        }
+      });
+    }
   });
 });
 

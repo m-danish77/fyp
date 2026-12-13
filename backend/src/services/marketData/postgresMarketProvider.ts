@@ -15,9 +15,10 @@ import {
   MarketDataProvider,
   MarketOverviewResult,
   MarketQuote,
-  PriceCandleDTO,
   StockHistoryResult,
 } from "./types";
+import { HISTORY_RANGE_CONFIG } from "./historyRange";
+import { buildSyntheticHistory } from "./syntheticHistory";
 
 export function formatStockQuote(stock: Stock): MarketQuote {
   const price = Number(stock.currentPrice);
@@ -48,64 +49,10 @@ export function formatStockQuote(stock: Stock): MarketQuote {
 }
 
 /**
- * Generates deterministic simulated intraday points when minute/hourly candles
- * are not yet stored in price_history for 1D view.
+ * Reads stored candles when the requested window has a useful amount of real
+ * history, and otherwise fills the range from the deterministic model so every
+ * timeframe returns a complete, consistent series.
  */
-function buildIntradayPreviewCandles(stock: MarketQuote): PriceCandleDTO[] {
-  const points = 16;
-  const now = new Date();
-  const startOfSession = new Date(
-    Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate(),
-      4,
-      30,
-      0
-    )
-  );
-  const spread = Math.max(stock.high - stock.low, stock.price * 0.012);
-  const seed = stock.symbol
-    .split("")
-    .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-
-  let prev = stock.open;
-  const candles: PriceCandleDTO[] = [];
-
-  for (let i = 0; i < points; i++) {
-    const progress = i / (points - 1);
-    const linear = stock.open + (stock.price - stock.open) * progress;
-    const wave =
-      Math.sin((i + seed * 0.3) * 0.85) * spread * 0.22 * (1 - progress * 0.5);
-    const close =
-      i === points - 1
-        ? stock.price
-        : Number(
-            Math.min(
-              stock.high,
-              Math.max(stock.low, linear + wave)
-            ).toFixed(2)
-          );
-    const open = prev;
-    const high = Number(Math.max(open, close, Math.min(stock.high, close + spread * 0.08)).toFixed(2));
-    const low = Number(Math.min(open, close, Math.max(stock.low, close - spread * 0.08)).toFixed(2));
-    const recordedAt = new Date(startOfSession.getTime() + i * 20 * 60 * 1000);
-
-    candles.push({
-      open,
-      high,
-      low,
-      close,
-      volume: Math.round(stock.volume / points),
-      timeframe: "M15",
-      recordedAt: recordedAt.toISOString(),
-    });
-    prev = close;
-  }
-
-  return candles;
-}
-
 export class PostgresSimulatedMarketDataProvider implements MarketDataProvider {
   async listStocks(options?: {
     search?: string;
@@ -185,62 +132,61 @@ export class PostgresSimulatedMarketDataProvider implements MarketDataProvider {
     range: HistoryRange
   ): Promise<StockHistoryResult> {
     const stock = await this.getStockBySymbol(symbol);
+    const config = HISTORY_RANGE_CONFIG[range];
 
-    if (range === "1D") {
-      const intraday = await prisma.priceHistory.findMany({
+    if (config.source !== "none") {
+      const now = new Date();
+      const rows = await prisma.priceHistory.findMany({
         where: {
           stockId: stock.id,
-          timeframe: { in: [PriceTimeframe.M15, PriceTimeframe.H1] },
+          timeframe:
+            config.source === "intraday"
+              ? PriceTimeframe.M15
+              : PriceTimeframe.D1,
+          // The day window only uses candles from the current UTC day so a
+          // quiet morning cannot surface yesterday's intraday slices.
+          ...(config.source === "intraday"
+            ? {
+                recordedAt: {
+                  gte: new Date(
+                    Date.UTC(
+                      now.getUTCFullYear(),
+                      now.getUTCMonth(),
+                      now.getUTCDate()
+                    )
+                  ),
+                },
+              }
+            : {}),
         },
         orderBy: { recordedAt: "desc" },
-        take: 24,
+        take: config.take,
       });
 
-      const candles =
-        intraday.length >= 4
-          ? intraday.reverse().map((c) => ({
-              open: Number(c.open),
-              high: Number(c.high),
-              low: Number(c.low),
-              close: Number(c.close),
-              volume: Number(c.volume),
-              timeframe: c.timeframe,
-              recordedAt: c.recordedAt.toISOString(),
-            }))
-          : buildIntradayPreviewCandles(stock);
-
-      return {
-        stock,
-        range,
-        candles,
-        isSimulated: true,
-      };
+      if (rows.length >= config.minRealCandles) {
+        return {
+          stock,
+          range,
+          candles: rows.reverse().map((candle) => ({
+            open: Number(candle.open),
+            high: Number(candle.high),
+            low: Number(candle.low),
+            close: Number(candle.close),
+            volume: Number(candle.volume),
+            timeframe: candle.timeframe,
+            recordedAt: candle.recordedAt.toISOString(),
+          })),
+          source: "PRICE_HISTORY",
+          isSimulated: true,
+        };
+      }
     }
-
-    const take = range === "1W" ? 7 : 30;
-    const rows = await prisma.priceHistory.findMany({
-      where: {
-        stockId: stock.id,
-        timeframe: PriceTimeframe.D1,
-      },
-      orderBy: { recordedAt: "desc" },
-      take,
-    });
-
-    const candles = rows.reverse().map((c) => ({
-      open: Number(c.open),
-      high: Number(c.high),
-      low: Number(c.low),
-      close: Number(c.close),
-      volume: Number(c.volume),
-      timeframe: c.timeframe,
-      recordedAt: c.recordedAt.toISOString(),
-    }));
 
     return {
       stock,
       range,
-      candles,
+      candles: buildSyntheticHistory(stock, range),
+      source: "SIMULATED_MODEL",
       isSimulated: true,
     };
   }

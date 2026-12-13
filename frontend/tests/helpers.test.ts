@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  buildSimulatedSeries,
   FALLBACK_INDICES,
   FALLBACK_STOCKS,
   formatPKR,
   INITIAL_VIRTUAL_CASH_PKR,
 } from "../src/data/mockDashboard.ts";
+import {
+  buildSimulatedCandles,
+  CHART_TIMEFRAMES,
+} from "../src/lib/chart.ts";
 import { ApiError, apiFetch } from "../src/lib/api.ts";
 import {
   getPasswordValidationError,
@@ -30,18 +33,35 @@ describe("Frontend Currency & Market Helpers", () => {
     }
   });
 
-  it("builds deterministic simulated series anchored to current stock price", () => {
+  it("builds deterministic complete candle series for every timeframe", () => {
     const ogdc = FALLBACK_STOCKS[0]!;
-    const series1D = buildSimulatedSeries(ogdc, "1D");
-    const series1W = buildSimulatedSeries(ogdc, "1W");
-    const series1M = buildSimulatedSeries(ogdc, "1M");
 
-    assert.equal(series1D.length, 16);
-    assert.equal(series1W.length, 20);
-    assert.equal(series1M.length, 24);
-    assert.equal(series1D[series1D.length - 1], ogdc.price);
-    assert.equal(series1W[series1W.length - 1], ogdc.price);
-    assert.equal(series1M[series1M.length - 1], ogdc.price);
+    for (const timeframe of CHART_TIMEFRAMES) {
+      const first = buildSimulatedCandles(ogdc, timeframe);
+      const second = buildSimulatedCandles(ogdc, timeframe);
+
+      assert.ok(first.length > 0, timeframe);
+      assert.deepEqual(
+        first.map((candle) => candle.close),
+        second.map((candle) => candle.close),
+        timeframe
+      );
+      assert.equal(first[first.length - 1]!.close, ogdc.price, timeframe);
+
+      for (let index = 0; index < first.length; index++) {
+        const candle = first[index]!;
+        assert.ok(candle.high >= Math.max(candle.open, candle.close));
+        assert.ok(candle.low <= Math.min(candle.open, candle.close));
+        assert.ok(candle.volume > 0);
+        if (index > 0) {
+          assert.equal(candle.open, first[index - 1]!.close);
+          assert.ok(
+            new Date(candle.recordedAt).getTime() >
+              new Date(first[index - 1]!.recordedAt).getTime()
+          );
+        }
+      }
+    }
   });
 });
 
