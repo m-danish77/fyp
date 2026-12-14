@@ -1,11 +1,30 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   GOOGLE_CLIENT_ID,
   GOOGLE_SIGN_IN_SCRIPT_ERROR,
   loadGoogleIdentityScript,
 } from "@/lib/googleIdentity";
+
+// Google Identity Services draws its own themed button, so it has to be
+// re-rendered whenever the app theme changes. Watching the root class keeps it
+// in sync with ThemeToggle without prop drilling.
+const subscribeToTheme = (onChange: () => void) => {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  return () => observer.disconnect();
+};
+
+const getIsDark = () => document.documentElement.classList.contains("dark");
+const getIsDarkOnServer = () => false;
+
+const GIS_BUTTON_MAX_WIDTH = 400;
+const GIS_BUTTON_MIN_WIDTH = 200;
+const GIS_BUTTON_HEIGHT = 40; // "large" button, reserved to avoid layout shift
 
 interface GoogleSignInButtonProps {
   mode?: "signin" | "signup";
@@ -53,11 +72,25 @@ export function GoogleSignInButton({
   onError,
 }: GoogleSignInButtonProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const callbacksRef = useRef({ onCredential, onError });
+
+  const isDark = useSyncExternalStore(
+    subscribeToTheme,
+    getIsDark,
+    getIsDarkOnServer
+  );
+  const [isGisReady, setIsGisReady] = useState(false);
+  const [buttonWidth, setButtonWidth] = useState(0);
 
   useEffect(() => {
-    if (!GOOGLE_CLIENT_ID || !containerRef.current) return;
+    callbacksRef.current = { onCredential, onError };
+  }, [onCredential, onError]);
 
-    const container = containerRef.current;
+  // Load and initialise the client once. The credential callback reads the
+  // latest props from a ref so a parent re-render never re-initialises GIS.
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID) return;
+
     let cancelled = false;
 
     loadGoogleIdentityScript()
@@ -67,6 +100,7 @@ export function GoogleSignInButton({
         window.google.accounts.id.initialize({
           client_id: GOOGLE_CLIENT_ID,
           callback: (response) => {
+            const { onCredential, onError } = callbacksRef.current;
             if (!response.credential) {
               onError(
                 "Google did not return a sign-in credential. Please try again."
@@ -85,31 +119,64 @@ export function GoogleSignInButton({
           },
         });
 
-        // Strict Mode and re-renders can run this effect more than once.
-        container.replaceChildren();
-        const isDark = document.documentElement.classList.contains("dark");
-        window.google.accounts.id.renderButton(container, {
-          type: "standard",
-          theme: isDark ? "filled_black" : "outline",
-          size: "large",
-          text: mode === "signup" ? "signup_with" : "signin_with",
-          shape: "rectangular",
-          logo_alignment: "left",
-          width: Math.min(
-            400,
-            Math.max(240, Math.round(container.clientWidth || 360))
-          ),
-        });
+        setIsGisReady(true);
       })
       .catch(() => {
-        if (!cancelled) onError(GOOGLE_SIGN_IN_SCRIPT_ERROR);
+        if (!cancelled) callbacksRef.current.onError(GOOGLE_SIGN_IN_SCRIPT_ERROR);
       });
 
     return () => {
       cancelled = true;
-      container.replaceChildren();
     };
-  }, [mode, onCredential, onError]);
+  }, []);
+
+  // Track the space the card gives the button so it stays full width after a
+  // resize or orientation change. GIS bakes the pixel width into its markup.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const measure = () => {
+      const next = Math.round(container.getBoundingClientRect().width);
+      setButtonWidth((current) => (current === next ? current : next));
+    };
+
+    measure();
+
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  // Re-render Google's button whenever the theme, label or width changes.
+  // filled_black is Google's own dark theme, so branding stays intact.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!GOOGLE_CLIENT_ID || !isGisReady || !container || buttonWidth <= 0) {
+      return;
+    }
+
+    const width = Math.min(
+      GIS_BUTTON_MAX_WIDTH,
+      Math.max(GIS_BUTTON_MIN_WIDTH, buttonWidth)
+    );
+
+    container.replaceChildren();
+    window.google?.accounts?.id?.renderButton(container, {
+      type: "standard",
+      theme: isDark ? "filled_black" : "outline",
+      size: "large",
+      text: mode === "signup" ? "signup_with" : "signin_with",
+      shape: "rectangular",
+      logo_alignment: "left",
+      width,
+    });
+  }, [buttonWidth, isDark, isGisReady, mode]);
 
   if (!GOOGLE_CLIENT_ID) {
     if (process.env.NODE_ENV === "production") return null;
@@ -136,8 +203,15 @@ export function GoogleSignInButton({
 
   return (
     <div>
-      <div className={disabled ? "pointer-events-none opacity-60" : ""}>
-        <div ref={containerRef} className="flex w-full justify-center" />
+      <div
+        className={disabled ? "pointer-events-none opacity-60" : ""}
+        inert={disabled || undefined}
+      >
+        <div
+          ref={containerRef}
+          className="mx-auto flex w-full max-w-[400px] justify-center rounded-[5px] dark:ring-1 dark:ring-white/15"
+          style={{ minHeight: GIS_BUTTON_HEIGHT }}
+        />
       </div>
 
       {dividerLabel && (
