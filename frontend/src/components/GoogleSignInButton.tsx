@@ -1,26 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   GOOGLE_CLIENT_ID,
   GOOGLE_SIGN_IN_SCRIPT_ERROR,
   loadGoogleIdentityScript,
 } from "@/lib/googleIdentity";
-
-// Google Identity Services draws its own themed button, so it has to be
-// re-rendered whenever the app theme changes. Watching the root class keeps it
-// in sync with ThemeToggle without prop drilling.
-const subscribeToTheme = (onChange: () => void) => {
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class"],
-  });
-  return () => observer.disconnect();
-};
-
-const getIsDark = () => document.documentElement.classList.contains("dark");
-const getIsDarkOnServer = () => false;
 
 const GIS_BUTTON_MAX_WIDTH = 400;
 const GIS_BUTTON_MIN_WIDTH = 200;
@@ -74,11 +59,6 @@ export function GoogleSignInButton({
   const containerRef = useRef<HTMLDivElement>(null);
   const callbacksRef = useRef({ onCredential, onError });
 
-  const isDark = useSyncExternalStore(
-    subscribeToTheme,
-    getIsDark,
-    getIsDarkOnServer
-  );
   const [isGisReady, setIsGisReady] = useState(false);
   const [buttonWidth, setButtonWidth] = useState(0);
 
@@ -153,8 +133,9 @@ export function GoogleSignInButton({
     return () => observer.disconnect();
   }, []);
 
-  // Re-render Google's button whenever the theme, label or width changes.
-  // filled_black is Google's own dark theme, so branding stays intact.
+  // Re-render Google's button when the label or available width changes.
+  // The theme is deliberately fixed so the button looks exactly the same in
+  // light and dark mode.
   useEffect(() => {
     const container = containerRef.current;
     if (!GOOGLE_CLIENT_ID || !isGisReady || !container || buttonWidth <= 0) {
@@ -169,14 +150,14 @@ export function GoogleSignInButton({
     container.replaceChildren();
     window.google?.accounts?.id?.renderButton(container, {
       type: "standard",
-      theme: isDark ? "filled_black" : "outline",
+      theme: "outline",
       size: "large",
       text: mode === "signup" ? "signup_with" : "signin_with",
       shape: "rectangular",
       logo_alignment: "left",
       width,
     });
-  }, [buttonWidth, isDark, isGisReady, mode]);
+  }, [buttonWidth, isGisReady, mode]);
 
   if (!GOOGLE_CLIENT_ID) {
     if (process.env.NODE_ENV === "production") return null;
@@ -204,14 +185,12 @@ export function GoogleSignInButton({
   return (
     <div>
       <div
-        className={`google-signin-button${
-          disabled ? " pointer-events-none opacity-60" : ""
-        }`}
+        className={disabled ? "pointer-events-none opacity-60" : ""}
         inert={disabled || undefined}
       >
         <div
           ref={containerRef}
-          className="mx-auto flex w-full max-w-[400px] justify-center rounded-[5px] dark:ring-1 dark:ring-white/15"
+          className="mx-auto flex w-full max-w-[400px] justify-center"
           style={{ minHeight: GIS_BUTTON_HEIGHT }}
         />
       </div>
