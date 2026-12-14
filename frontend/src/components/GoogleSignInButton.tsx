@@ -202,7 +202,7 @@ export function GoogleSignInButton({
   }
 
   return (
-    <div>
+    <div className="google-signin-button">
       <div
         className={disabled ? "pointer-events-none opacity-60" : ""}
         inert={disabled || undefined}

@@ -263,6 +263,15 @@ body {
   color: var(--text-primary);
 }
 
+/*
+ * Google Identity Services paints a white tile behind its logo on the dark
+ * "filled_black" button. Transparent keeps the multicolour logo and removes
+ * the white square so the button blends with the dark card.
+ */
+.dark .google-signin-button [class*="haAclf"] {
+  background-color: transparent;
+}
+
 /* Selection, focus and scrollbar polish */
 ::selection {
   background-color: rgba(37, 99, 235, 0.24);
