@@ -264,12 +264,25 @@ body {
 }
 
 /*
- * Google Identity Services paints a white tile behind its logo on the dark
- * "filled_black" button. Transparent keeps the multicolour logo and removes
- * the white square so the button blends with the dark card.
+ * Google Identity Services paints its own surfaces inside the button: a white
+ * logo tile and, in some rollouts, a white content/parent layer. Flatten every
+ * layer to the dark card colour, then restore the button surface and hover so
+ * the official logo stays crisp in dark mode.
  */
-.dark .google-signin-button [class*="haAclf"] {
-  background-color: transparent;
+.dark .google-signin-button,
+.dark .google-signin-button * {
+  background-color: transparent !important;
+}
+.dark .google-signin-button div[role="button"] {
+  background-color: var(--surface-sunken) !important;
+  border-color: var(--line-strong) !important;
+  color: var(--text-primary) !important;
+}
+.dark .google-signin-button div[role="button"] span {
+  color: var(--text-primary) !important;
+}
+.dark .google-signin-button div[role="button"]:hover {
+  background-color: #2c3742 !important;
 }
 
 /* Selection, focus and scrollbar polish */
