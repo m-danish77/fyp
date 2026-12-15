@@ -2,4 +2,9 @@ node_modules
 .next
 .env
 .env.*
+.git
+.vercel
+coverage
 *.log
+*.tsbuildinfo
+.DS_Store

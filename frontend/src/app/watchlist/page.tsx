@@ -6,6 +6,7 @@ import { useAuth } from "@/context/AuthContext";
 import { formatPKR } from "@/data/mockDashboard";
 import { useStocks } from "@/hooks/useStocks";
 import { useWatchlist } from "@/hooks/useWatchlist";
+import { formatVolume } from "@/lib/format";
 
 export default function WatchlistPage() {
   const { user, isLoading: authLoading } = useAuth();
@@ -14,7 +15,7 @@ export default function WatchlistPage() {
     items,
     symbolSet,
     loading,
-    busySymbol,
+    busySymbols,
     error,
     addStock,
     removeStock,
@@ -22,13 +23,20 @@ export default function WatchlistPage() {
   const [selectedToAdd, setSelectedToAdd] = useState<string>("");
 
   const availableToAdd = stocks.filter((s) => !symbolSet.has(s.symbol));
+  const effectiveSelectedToAdd = availableToAdd.some(
+    (s) => s.symbol === selectedToAdd
+  )
+    ? selectedToAdd
+    : "";
+  const targetToAdd =
+    effectiveSelectedToAdd || availableToAdd[0]?.symbol || "";
+  const addingTarget = targetToAdd ? busySymbols.has(targetToAdd) : false;
 
   const handleQuickAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const target = selectedToAdd || availableToAdd[0]?.symbol;
-    if (!target) return;
-    await addStock(target);
-    setSelectedToAdd("");
+    if (!targetToAdd) return;
+    const added = await addStock(targetToAdd);
+    if (added) setSelectedToAdd("");
   };
 
   if (!authLoading && !user) {
@@ -132,7 +140,7 @@ export default function WatchlistPage() {
               className="flex w-full items-center gap-2 sm:w-auto"
             >
               <select
-                value={selectedToAdd || availableToAdd[0]?.symbol || ""}
+                value={targetToAdd}
                 onChange={(e) => setSelectedToAdd(e.target.value)}
                 aria-label="Select stock to add to watchlist"
                 className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-blue-500 focus:outline-none sm:flex-none"
@@ -145,10 +153,10 @@ export default function WatchlistPage() {
               </select>
               <button
                 type="submit"
-                disabled={busySymbol !== null}
+                disabled={!targetToAdd || addingTarget}
                 className="rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
               >
-                + Add
+                {addingTarget ? "Adding..." : "+ Add"}
               </button>
             </form>
           )}
@@ -162,7 +170,10 @@ export default function WatchlistPage() {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+        >
           {error}
         </div>
       )}
@@ -184,9 +195,11 @@ export default function WatchlistPage() {
               <button
                 key={s.symbol}
                 type="button"
-                disabled={busySymbol === s.symbol}
-                onClick={() => addStock(s.symbol)}
-                className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                disabled={busySymbols.has(s.symbol)}
+                onClick={() => {
+                  void addStock(s.symbol);
+                }}
+                className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-60"
               >
                 + {s.symbol}
               </button>
@@ -196,8 +209,9 @@ export default function WatchlistPage() {
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {items.map(({ id, stock }) => {
-            const isUp = stock.change >= 0;
-            const isBusy = busySymbol === stock.symbol;
+            const isUp = stock.change > 0;
+            const isDown = stock.change < 0;
+            const isBusy = busySymbols.has(stock.symbol);
 
             return (
               <div
@@ -228,7 +242,11 @@ export default function WatchlistPage() {
                     </span>
                     <span
                       className={`text-xs font-semibold ${
-                        isUp ? "text-emerald-600" : "text-rose-600"
+                        isUp
+                          ? "text-emerald-600"
+                          : isDown
+                          ? "text-rose-600"
+                          : "text-slate-500"
                       }`}
                     >
                       {isUp ? "+" : ""}
@@ -241,7 +259,7 @@ export default function WatchlistPage() {
                     <span>
                       Range: {stock.low.toFixed(2)} – {stock.high.toFixed(2)}
                     </span>
-                    <span>Vol: {(stock.volume / 1_000_000).toFixed(2)}M</span>
+                    <span>Vol: {formatVolume(stock.volume)}</span>
                   </div>
                 </div>
 
@@ -255,7 +273,9 @@ export default function WatchlistPage() {
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => removeStock(stock.symbol)}
+                    onClick={() => {
+                      void removeStock(stock.symbol);
+                    }}
                     className="rounded px-2 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                   >
                     {isBusy ? "Removing..." : "Remove"}

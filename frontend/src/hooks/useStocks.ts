@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRealtime } from "@/context/RealtimeContext";
 import { FALLBACK_STOCKS } from "@/data/mockDashboard";
 import { apiFetch } from "@/lib/api";
@@ -9,29 +9,6 @@ import {
   StockPreview,
   StocksListResponse,
 } from "@/types/market";
-
-function toFallbackQuotes(): MarketQuote[] {
-  return FALLBACK_STOCKS.map((s) => {
-    const change = Number((s.price - s.previousClose).toFixed(2));
-    const changePercent =
-      s.previousClose > 0
-        ? Number(((change / s.previousClose) * 100).toFixed(2))
-        : 0;
-    return {
-      ...s,
-      id: s.symbol,
-      change,
-      changePercent,
-      isActive: true,
-      updatedAt: new Date(0).toISOString(),
-    };
-  });
-}
-
-const FALLBACK_QUOTES = toFallbackQuotes();
-const FALLBACK_SECTORS = Array.from(
-  new Set(FALLBACK_QUOTES.map((s) => s.sector))
-).sort();
 
 export function toMarketQuote(stock: StockPreview): MarketQuote {
   if ("change" in stock && "id" in stock) {
@@ -52,6 +29,11 @@ export function toMarketQuote(stock: StockPreview): MarketQuote {
   };
 }
 
+const FALLBACK_QUOTES = FALLBACK_STOCKS.map(toMarketQuote);
+const FALLBACK_SECTORS = Array.from(
+  new Set(FALLBACK_QUOTES.map((s) => s.sector))
+).sort();
+
 export function useStocks(options?: { search?: string; sector?: string }) {
   const search = options?.search?.trim() ?? "";
   const sector = options?.sector?.trim() ?? "";
@@ -59,7 +41,10 @@ export function useStocks(options?: { search?: string; sector?: string }) {
   const [stocks, setStocks] = useState<MarketQuote[]>(FALLBACK_QUOTES);
   const [sectors, setSectors] = useState<string[]>(FALLBACK_SECTORS);
   const [loading, setLoading] = useState(true);
-  const [isBackendData, setIsBackendData] = useState(false);
+  const [usingFallback, setUsingFallback] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const requestIdRef = useRef(0);
 
   const fetchStocks = useCallback(async () => {
     const params = new URLSearchParams();
@@ -75,19 +60,22 @@ export function useStocks(options?: { search?: string; sector?: string }) {
 
   useEffect(() => {
     let active = true;
+    const requestId = ++requestIdRef.current;
 
     async function load() {
       setLoading(true);
+      setError(null);
       try {
         const data = await fetchStocks();
-        if (!active) return;
+        if (!active || requestId !== requestIdRef.current) return;
         setStocks(data.stocks);
         if (Array.isArray(data.sectors) && data.sectors.length > 0) {
           setSectors(data.sectors);
         }
-        setIsBackendData(true);
-      } catch {
-        if (!active) return;
+        setUsingFallback(false);
+        setError(null);
+      } catch (err) {
+        if (!active || requestId !== requestIdRef.current) return;
         const q = search.toLowerCase();
         const filtered = FALLBACK_QUOTES.filter((s) => {
           const matchesSector =
@@ -101,9 +89,16 @@ export function useStocks(options?: { search?: string; sector?: string }) {
         });
         setStocks(filtered);
         setSectors(FALLBACK_SECTORS);
-        setIsBackendData(false);
+        setUsingFallback(true);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to reach the market data backend."
+        );
       } finally {
-        if (active) setLoading(false);
+        if (active && requestId === requestIdRef.current) {
+          setLoading(false);
+        }
       }
     }
 
@@ -111,12 +106,24 @@ export function useStocks(options?: { search?: string; sector?: string }) {
     return () => {
       active = false;
     };
-  }, [fetchStocks, search, sector]);
+  }, [fetchStocks, search, sector, refreshKey]);
+
+  const refresh = useCallback(() => {
+    setRefreshKey((key) => key + 1);
+  }, []);
 
   const liveStocks = useMemo(
     () => stocks.map((s) => quotesBySymbol[s.symbol] ?? s),
     [quotesBySymbol, stocks]
   );
 
-  return { stocks: liveStocks, sectors, loading, isBackendData };
+  return {
+    stocks: liveStocks,
+    sectors,
+    loading,
+    isBackendData: !usingFallback,
+    usingFallback,
+    error,
+    refresh,
+  };
 }

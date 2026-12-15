@@ -6,6 +6,13 @@ import { useAuth } from "@/context/AuthContext";
 import { formatPKR } from "@/data/mockDashboard";
 import { useStocks } from "@/hooks/useStocks";
 import { useWatchlist } from "@/hooks/useWatchlist";
+import { formatVolume, getChangeDirection } from "@/lib/format";
+
+const CHANGE_TEXT_CLASS = {
+  up: "text-emerald-600",
+  down: "text-rose-600",
+  flat: "text-slate-500",
+} as const;
 
 interface StockWatchControlProps {
   symbol: string;
@@ -59,11 +66,18 @@ export default function StocksPage() {
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_STOCKS);
 
   const { user } = useAuth();
-  const { stocks, sectors, loading, isBackendData } = useStocks({
+  const {
+    stocks,
+    sectors,
+    loading,
+    isBackendData,
+    error: stocksError,
+    refresh: refreshStocks,
+  } = useStocks({
     search: query,
     sector: selectedSector,
   });
-  const { symbolSet, busySymbol, error: watchlistError, toggleStock } =
+  const { symbolSet, busySymbols, error: watchlistError, toggleStock } =
     useWatchlist();
 
   const visibleStocks = stocks.slice(0, visibleCount);
@@ -108,9 +122,14 @@ export default function StocksPage() {
         />
       </div>
 
-      <div className="no-scrollbar -mx-3 flex items-center gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
+      <div
+        role="group"
+        aria-label="Filter stocks by sector"
+        className="no-scrollbar -mx-3 flex items-center gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:flex-wrap sm:px-0"
+      >
         <button
           type="button"
+          aria-pressed={selectedSector === "ALL"}
           onClick={() => selectSector("ALL")}
           className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
             selectedSector === "ALL"
@@ -124,6 +143,7 @@ export default function StocksPage() {
           <button
             key={sector}
             type="button"
+            aria-pressed={selectedSector === sector}
             onClick={() => selectSector(sector)}
             className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
               selectedSector === sector
@@ -136,8 +156,31 @@ export default function StocksPage() {
         ))}
       </div>
 
+      {stocksError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800"
+        >
+          <span>
+            Showing offline preview data because live stocks could not be
+            loaded: {stocksError}
+          </span>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={refreshStocks}
+            className="rounded border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+          >
+            {loading ? "Retrying..." : "Retry"}
+          </button>
+        </div>
+      )}
+
       {watchlistError && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700">
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700"
+        >
           {watchlistError}
         </div>
       )}
@@ -178,7 +221,9 @@ export default function StocksPage() {
               </tr>
             ) : (
               visibleStocks.map((stock) => {
-                const isUp = stock.change >= 0;
+                const direction = getChangeDirection(stock.change);
+                const sign =
+                  direction === "up" ? "+" : direction === "down" ? "-" : "";
                 return (
                   <tr key={stock.symbol} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3 font-semibold text-slate-900">
@@ -195,28 +240,28 @@ export default function StocksPage() {
                       {formatPKR(stock.price)}
                     </td>
                     <td
-                      className={`whitespace-nowrap px-4 py-3 text-right font-mono font-medium ${
-                        isUp ? "text-emerald-600" : "text-rose-600"
-                      }`}
+                      className={`whitespace-nowrap px-4 py-3 text-right font-mono font-medium ${CHANGE_TEXT_CLASS[direction]}`}
                     >
-                      {isUp ? "+" : ""}
-                      {stock.change.toFixed(2)} ({isUp ? "+" : ""}
-                      {stock.changePercent.toFixed(2)}%)
+                      {sign}
+                      {Math.abs(stock.change).toFixed(2)} ({sign}
+                      {Math.abs(stock.changePercent).toFixed(2)}%)
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-slate-500">
                       {stock.low.toFixed(2)} – {stock.high.toFixed(2)}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-slate-600">
-                      {stock.volume.toLocaleString("en-PK")}
+                      {formatVolume(stock.volume)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-2">
                         <StockWatchControl
                           symbol={stock.symbol}
                           isWatched={symbolSet.has(stock.symbol)}
-                          isBusy={busySymbol === stock.symbol}
+                          isBusy={busySymbols.has(stock.symbol)}
                           isAuthenticated={Boolean(user)}
-                          onToggle={toggleStock}
+                          onToggle={(symbol) => {
+                            void toggleStock(symbol);
+                          }}
                         />
                         <Link
                           href={`/stocks/${stock.symbol}`}
@@ -246,7 +291,9 @@ export default function StocksPage() {
           </div>
         ) : (
           visibleStocks.map((stock) => {
-            const isUp = stock.change >= 0;
+            const direction = getChangeDirection(stock.change);
+            const sign =
+              direction === "up" ? "+" : direction === "down" ? "-" : "";
             return (
               <article
                 key={stock.symbol}
@@ -267,9 +314,11 @@ export default function StocksPage() {
                   <StockWatchControl
                     symbol={stock.symbol}
                     isWatched={symbolSet.has(stock.symbol)}
-                    isBusy={busySymbol === stock.symbol}
+                    isBusy={busySymbols.has(stock.symbol)}
                     isAuthenticated={Boolean(user)}
-                    onToggle={toggleStock}
+                    onToggle={(symbol) => {
+                      void toggleStock(symbol);
+                    }}
                   />
                 </div>
 
@@ -279,13 +328,11 @@ export default function StocksPage() {
                       {formatPKR(stock.price)}
                     </div>
                     <div
-                      className={`font-mono text-xs font-semibold ${
-                        isUp ? "text-emerald-600" : "text-rose-600"
-                      }`}
+                      className={`font-mono text-xs font-semibold ${CHANGE_TEXT_CLASS[direction]}`}
                     >
-                      {isUp ? "+" : ""}
-                      {stock.change.toFixed(2)} ({isUp ? "+" : ""}
-                      {stock.changePercent.toFixed(2)}%)
+                      {sign}
+                      {Math.abs(stock.change).toFixed(2)} ({sign}
+                      {Math.abs(stock.changePercent).toFixed(2)}%)
                     </div>
                   </div>
                   <Link
@@ -306,7 +353,7 @@ export default function StocksPage() {
                   <div>
                     <dt className="text-slate-400">Volume</dt>
                     <dd className="mt-0.5 font-mono text-slate-700">
-                      {stock.volume.toLocaleString("en-PK")}
+                      {formatVolume(stock.volume)}
                     </dd>
                   </div>
                   <div className="min-w-0">

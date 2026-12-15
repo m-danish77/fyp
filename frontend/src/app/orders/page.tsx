@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { TradeCard } from "@/components/TradeCard";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
@@ -24,6 +24,7 @@ const STATUS_FILTERS: Array<{ label: string; value: OrderStatus | "ALL" }> = [
   { label: "All", value: "ALL" },
   { label: "Open", value: "OPEN" },
   { label: "Pending", value: "PENDING" },
+  { label: "Partial", value: "PARTIAL" },
   { label: "Filled", value: "FILLED" },
   { label: "Cancelled", value: "CANCELLED" },
   { label: "Rejected", value: "REJECTED" },
@@ -41,8 +42,20 @@ const STATUS_BADGE_CLASSES: Record<OrderStatus, string> = {
 type ActiveTab = "orders" | "trades";
 
 export default function OrdersPage() {
+  const { user, token } = useAuth();
+  // Keying by session remounts the page on login/logout/user switch, clearing
+  // previous account data and cancelling in-flight requests cleanly.
+  return (
+    <OrdersContent
+      key={user && token ? `${user.id}:${token}` : "guest"}
+    />
+  );
+}
+
+function OrdersContent() {
   const { user, token, isLoading: authLoading, refreshProfile } = useAuth();
   const { lastOrderEvent, lastPortfolioEvent } = useRealtime();
+  const userId = user?.id ?? null;
   const [activeTab, setActiveTab] = useState<ActiveTab>("orders");
 
   // Orders tab state
@@ -68,16 +81,29 @@ export default function OrdersPage() {
   const [tradeTotalPages, setTradeTotalPages] = useState<number>(1);
   const [totalTradesCount, setTotalTradesCount] = useState<number>(0);
 
-  const [loading, setLoading] = useState<boolean>(false);
+  const [ordersLoading, setOrdersLoading] = useState<boolean>(false);
+  const [tradesLoading, setTradesLoading] = useState<boolean>(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
+  const [tradesError, setTradesError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [realtimeRefreshKey, setRealtimeRefreshKey] = useState(0);
+
+  const ordersRequestIdRef = useRef(0);
+  const tradesRequestIdRef = useRef(0);
+  const ordersAbortRef = useRef<AbortController | null>(null);
+  const tradesAbortRef = useRef<AbortController | null>(null);
+  const cancelRequestIdRef = useRef(0);
 
   const loadOrders = useCallback(async () => {
     if (!token) return;
+    const requestId = ++ordersRequestIdRef.current;
+    ordersAbortRef.current?.abort();
+    const controller = new AbortController();
+    ordersAbortRef.current = controller;
 
-    setLoading(true);
-    setError(null);
+    setOrdersLoading(true);
+    setOrdersError(null);
     try {
       const params = new URLSearchParams({
         page: String(orderPage),
@@ -88,24 +114,41 @@ export default function OrdersPage() {
 
       const res = await apiFetch<OrdersListResponse>(
         `/api/orders?${params.toString()}`,
-        { token }
+        { token, signal: controller.signal }
       );
+      if (requestId !== ordersRequestIdRef.current) return;
       setOrders(res.orders);
       setBuyingPower(res.buyingPower);
-      setOrderTotalPages(res.pagination.totalPages);
+      const totalPages = Math.max(1, res.pagination.totalPages);
+      setOrderTotalPages(totalPages);
       setTotalOrders(res.pagination.total);
+      if (orderPage > totalPages) {
+        setOrderPage(totalPages);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load orders.");
+      if (
+        requestId !== ordersRequestIdRef.current ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      setOrdersError(
+        err instanceof Error ? err.message : "Failed to load orders."
+      );
     } finally {
-      setLoading(false);
+      if (requestId === ordersRequestIdRef.current) setOrdersLoading(false);
     }
   }, [orderPage, sideFilter, statusFilter, token]);
 
   const loadTrades = useCallback(async () => {
     if (!token) return;
+    const requestId = ++tradesRequestIdRef.current;
+    tradesAbortRef.current?.abort();
+    const controller = new AbortController();
+    tradesAbortRef.current = controller;
 
-    setLoading(true);
-    setError(null);
+    setTradesLoading(true);
+    setTradesError(null);
     try {
       const params = new URLSearchParams({
         page: String(tradePage),
@@ -115,49 +158,50 @@ export default function OrdersPage() {
 
       const res = await apiFetch<TradesListResponse>(
         `/api/trades?${params.toString()}`,
-        { token }
+        { token, signal: controller.signal }
       );
+      if (requestId !== tradesRequestIdRef.current) return;
       setTrades(res.trades);
       setTradesSummary(res.summary);
-      setTradeTotalPages(res.pagination.totalPages);
+      const totalPages = Math.max(1, res.pagination.totalPages);
+      setTradeTotalPages(totalPages);
       setTotalTradesCount(res.pagination.total);
+      if (tradePage > totalPages) {
+        setTradePage(totalPages);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load trades.");
+      if (
+        requestId !== tradesRequestIdRef.current ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      setTradesError(
+        err instanceof Error ? err.message : "Failed to load trades."
+      );
     } finally {
-      setLoading(false);
+      if (requestId === tradesRequestIdRef.current) setTradesLoading(false);
     }
   }, [token, tradePage, tradeSideFilter]);
 
   useEffect(() => {
-    if (!lastOrderEvent || !user || !token) return;
+    if (!lastOrderEvent || !userId || !token) return;
+    if (lastOrderEvent.userId && lastOrderEvent.userId !== userId) return;
 
+    const updatedOrder = lastOrderEvent.order;
+    const trade = lastOrderEvent.trade;
     Promise.resolve().then(() => {
-      const updatedOrder = lastOrderEvent.order;
-      setOrders((prev) => {
-        const exists = prev.some((o) => o.id === updatedOrder.id);
-        if (exists) {
-          return prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o));
-        }
-        return [updatedOrder, ...prev];
-      });
-
       if (lastOrderEvent.buyingPower) {
         setBuyingPower(lastOrderEvent.buyingPower);
       }
-
-      if (lastOrderEvent.trade) {
-        const t = lastOrderEvent.trade;
-        setTrades((prev) => {
-          if (prev.some((existing) => existing.id === t.id)) return prev;
-          return [t, ...prev];
-        });
+      if (trade) {
         setNotice(
-          `Real-Time Execution: ${t.side} ${t.quantity} ${t.symbol} filled @ ${formatPKR(
-            t.price
+          `Real-Time Execution: ${trade.side} ${trade.quantity} ${trade.symbol} filled @ ${formatPKR(
+            trade.price
           )}`
         );
       } else if (updatedOrder.status === "REJECTED") {
-        setError(
+        setOrdersError(
           `Real-Time Order Rejected: ${updatedOrder.side} ${updatedOrder.quantity} ${updatedOrder.symbol}${
             updatedOrder.rejectionReason
               ? ` — ${updatedOrder.rejectionReason}`
@@ -166,10 +210,20 @@ export default function OrdersPage() {
         );
       }
     });
-  }, [lastOrderEvent, token, user]);
+
+    // Coalesce event bursts and refetch the active list so filters, page
+    // bounds, totals and pagination stay authoritative.
+    const timer = window.setTimeout(() => {
+      setRealtimeRefreshKey((key) => key + 1);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [lastOrderEvent, token, userId]);
 
   useEffect(() => {
-    if (!lastPortfolioEvent || !user || !token) return;
+    if (!lastPortfolioEvent || !userId || !token) return;
+    if (lastPortfolioEvent.userId && lastPortfolioEvent.userId !== userId) {
+      return;
+    }
     Promise.resolve().then(() => {
       setBuyingPower({
         cashBalance: lastPortfolioEvent.summary.cashBalance,
@@ -177,10 +231,10 @@ export default function OrdersPage() {
         availableBuyingPower: lastPortfolioEvent.summary.availableBuyingPower,
       });
     });
-  }, [lastPortfolioEvent, token, user]);
+  }, [lastPortfolioEvent, token, userId]);
 
   useEffect(() => {
-    if (!user || !token) return;
+    if (!userId || !token) return;
     let active = true;
 
     Promise.resolve().then(async () => {
@@ -194,13 +248,32 @@ export default function OrdersPage() {
 
     return () => {
       active = false;
+      if (activeTab === "orders") {
+        ordersRequestIdRef.current += 1;
+        ordersAbortRef.current?.abort();
+      } else {
+        tradesRequestIdRef.current += 1;
+        tradesAbortRef.current?.abort();
+      }
     };
-  }, [activeTab, loadOrders, loadTrades, token, user]);
+  }, [activeTab, loadOrders, loadTrades, realtimeRefreshKey, token, userId]);
+
+  useEffect(
+    () => () => {
+      ordersRequestIdRef.current += 1;
+      tradesRequestIdRef.current += 1;
+      cancelRequestIdRef.current += 1;
+      ordersAbortRef.current?.abort();
+      tradesAbortRef.current?.abort();
+    },
+    []
+  );
 
   const handleCancelOrder = async (orderId: string) => {
-    if (!token) return;
+    if (!token || cancellingId !== null) return;
+    const requestId = ++cancelRequestIdRef.current;
     setCancellingId(orderId);
-    setError(null);
+    setOrdersError(null);
     setNotice(null);
 
     try {
@@ -211,18 +284,31 @@ export default function OrdersPage() {
           token,
         }
       );
+      if (requestId !== cancelRequestIdRef.current) return;
       setBuyingPower(res.buyingPower);
+      setOrders((prev) =>
+        prev.map((order) =>
+          order.id === res.order.id ? res.order : order
+        )
+      );
       setNotice(
         `Cancelled ${res.order.side} ${res.order.quantity} ${res.order.symbol} order.`
       );
-      // Do not keep the button disabled while the list/profile refresh.
-      void Promise.allSettled([loadOrders(), refreshProfile()]);
+      // Keep the cancel action locked until the list refresh settles so a
+      // double click cannot fire a second cancel request.
+      await Promise.allSettled([loadOrders(), refreshProfile()]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to cancel order.");
+      if (requestId !== cancelRequestIdRef.current) return;
+      setOrdersError(
+        err instanceof Error ? err.message : "Failed to cancel order."
+      );
     } finally {
-      setCancellingId(null);
+      if (requestId === cancelRequestIdRef.current) setCancellingId(null);
     }
   };
+
+  const showBuyingPower = (value: number | undefined) =>
+    buyingPower && typeof value === "number" ? formatPKR(value) : "—";
 
   if (!authLoading && !user) {
     return (
@@ -283,12 +369,18 @@ export default function OrdersPage() {
       </div>
 
       {/* Tab switcher */}
-      <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1">
+      <div
+        role="tablist"
+        aria-label="Orders and trades"
+        className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "orders"}
           onClick={() => {
             setActiveTab("orders");
-            setError(null);
+            setOrdersError(null);
             setNotice(null);
           }}
           className={`rounded-md px-4 py-1.5 text-sm font-semibold transition-colors ${
@@ -301,9 +393,11 @@ export default function OrdersPage() {
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "trades"}
           onClick={() => {
             setActiveTab("trades");
-            setError(null);
+            setTradesError(null);
             setNotice(null);
           }}
           className={`rounded-md px-4 py-1.5 text-sm font-semibold transition-colors ${
@@ -324,7 +418,7 @@ export default function OrdersPage() {
                 Virtual Cash Balance
               </div>
               <div className="mt-1 font-mono text-xl font-bold text-slate-900">
-                {formatPKR(buyingPower?.cashBalance ?? 0)}
+                {showBuyingPower(buyingPower?.cashBalance)}
               </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -332,7 +426,7 @@ export default function OrdersPage() {
                 Reserved in Open BUY Orders
               </div>
               <div className="mt-1 font-mono text-xl font-bold text-amber-700">
-                {formatPKR(buyingPower?.reservedCash ?? 0)}
+                {showBuyingPower(buyingPower?.reservedCash)}
               </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -340,7 +434,7 @@ export default function OrdersPage() {
                 Available Buying Power
               </div>
               <div className="mt-1 font-mono text-xl font-bold text-emerald-700">
-                {formatPKR(buyingPower?.availableBuyingPower ?? 0)}
+                {showBuyingPower(buyingPower?.availableBuyingPower)}
               </div>
             </div>
           </section>
@@ -351,6 +445,7 @@ export default function OrdersPage() {
                 <button
                   key={f.value}
                   type="button"
+                  aria-pressed={statusFilter === f.value}
                   onClick={() => {
                     setStatusFilter(f.value);
                     setOrderPage(1);
@@ -382,30 +477,41 @@ export default function OrdersPage() {
               </select>
               <button
                 type="button"
-                onClick={loadOrders}
-                disabled={loading}
+                onClick={() => {
+                  void loadOrders();
+                }}
+                disabled={ordersLoading}
                 className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
-                {loading ? "Refreshing..." : "Refresh"}
+                {ordersLoading ? "Refreshing..." : "Refresh"}
               </button>
             </div>
           </div>
 
-          {error && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
-              {error}
+          {ordersError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700"
+            >
+              {ordersError}
             </div>
           )}
 
           {notice && (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800">
+            <div
+              role="status"
+              className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800"
+            >
               {notice}
             </div>
           )}
 
           {orders.length === 0 && (
-            <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500 shadow-xs">
-              {loading
+            <div
+              role="status"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500 shadow-xs"
+            >
+              {ordersLoading
                 ? "Loading orders..."
                 : "No orders found matching the selected filters."}
             </div>
@@ -489,8 +595,10 @@ export default function OrdersPage() {
                   {canCancel && (
                     <button
                       type="button"
-                      disabled={cancellingId === order.id}
-                      onClick={() => handleCancelOrder(order.id)}
+                      disabled={cancellingId !== null}
+                      onClick={() => {
+                        void handleCancelOrder(order.id);
+                      }}
                       className="mt-3 w-full rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                     >
                       {cancellingId === order.id
@@ -585,8 +693,10 @@ export default function OrdersPage() {
                           {canCancel ? (
                             <button
                               type="button"
-                              disabled={cancellingId === order.id}
-                              onClick={() => handleCancelOrder(order.id)}
+                              disabled={cancellingId !== null}
+                              onClick={() => {
+                                void handleCancelOrder(order.id);
+                              }}
                               className="rounded-md border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                             >
                               {cancellingId === order.id
@@ -691,24 +801,41 @@ export default function OrdersPage() {
               </select>
               <button
                 type="button"
-                onClick={loadTrades}
-                disabled={loading}
+                onClick={() => {
+                  void loadTrades();
+                }}
+                disabled={tradesLoading}
                 className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
-                {loading ? "Refreshing..." : "Refresh"}
+                {tradesLoading ? "Refreshing..." : "Refresh"}
               </button>
             </div>
           </div>
 
-          {error && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
-              {error}
+          {tradesError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700"
+            >
+              {tradesError}
+            </div>
+          )}
+
+          {notice && (
+            <div
+              role="status"
+              className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800"
+            >
+              {notice}
             </div>
           )}
 
           {trades.length === 0 && (
-            <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500 shadow-xs">
-              {loading
+            <div
+              role="status"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500 shadow-xs"
+            >
+              {tradesLoading
                 ? "Loading executed trades..."
                 : "No executed trades yet. Place a MARKET order to see instant execution."}
             </div>

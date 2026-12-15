@@ -26,6 +26,11 @@ export function useGoogleSignIn({
   const { loginWithGoogle } = useAuth();
   const [isPending, setIsPending] = useState(false);
 
+  // Guards against duplicate credential callbacks (for example, a rapid
+  // double click) and state updates after the page navigates away.
+  const pendingRef = useRef(false);
+  const mountedRef = useRef(true);
+
   // Keep callbacks current without making the credential handler unstable,
   // which would re-render Google's button on every parent render.
   const onStartRef = useRef(onStart);
@@ -36,21 +41,40 @@ export function useGoogleSignIn({
     onErrorRef.current = onError;
   });
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const handleCredential = useCallback(
     async (credential: string) => {
-      onStartRef.current?.();
-      setIsPending(true);
+      if (pendingRef.current) return;
+      pendingRef.current = true;
+
+      if (mountedRef.current) {
+        onStartRef.current?.();
+        setIsPending(true);
+      }
+
       try {
         await loginWithGoogle(credential);
-        router.push(redirectTo);
+        if (mountedRef.current) {
+          router.push(redirectTo);
+        }
       } finally {
-        setIsPending(false);
+        pendingRef.current = false;
+        if (mountedRef.current) {
+          setIsPending(false);
+        }
       }
     },
     [loginWithGoogle, redirectTo, router]
   );
 
   const handleError = useCallback((message: string) => {
+    if (!mountedRef.current) return;
     onErrorRef.current(message);
   }, []);
 

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { formatPKR } from "@/data/mockDashboard";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -46,6 +46,22 @@ const TYPE_META: Record<
   },
 };
 
+const DEFAULT_TYPE_META = {
+  label: "Transaction",
+  isCredit: false,
+  badgeClass: "bg-slate-100 text-slate-700",
+};
+
+function getTypeMeta(type: TransactionType): {
+  label: string;
+  isCredit: boolean;
+  badgeClass: string;
+} {
+  return Object.prototype.hasOwnProperty.call(TYPE_META, type)
+    ? TYPE_META[type]
+    : DEFAULT_TYPE_META;
+}
+
 function formatLedgerDate(value: string): string {
   return new Date(value).toLocaleString("en-PK", {
     dateStyle: "medium",
@@ -54,6 +70,15 @@ function formatLedgerDate(value: string): string {
 }
 
 export default function FundsPage() {
+  const { user, token } = useAuth();
+  // Keying by session clears wallet state and aborts in-flight loads whenever
+  // the signed-in user or token changes.
+  return (
+    <FundsContent key={user && token ? `${user.id}:${token}` : "guest"} />
+  );
+}
+
+function FundsContent() {
   const { user, token, isLoading, refreshProfile } = useAuth();
   const [summary, setSummary] = useState<WalletSummaryResponse | null>(null);
   const [transactions, setTransactions] = useState<WalletTransactionItem[]>([]);
@@ -61,6 +86,7 @@ export default function FundsPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [typeFilter, setTypeFilter] = useState<TransactionType | "ALL">("ALL");
   const [loadingData, setLoadingData] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [mode, setMode] = useState<"DEPOSIT" | "WITHDRAWAL">("DEPOSIT");
   const [amountInput, setAmountInput] = useState("100000");
@@ -71,9 +97,22 @@ export default function FundsPage() {
     text: string;
   } | null>(null);
 
+  const loadRequestIdRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+
   const loadWalletData = useCallback(
-    async (activeToken: string, targetPage: number, filter: TransactionType | "ALL") => {
+    async (
+      activeToken: string,
+      targetPage: number,
+      filter: TransactionType | "ALL"
+    ) => {
+      const requestId = ++loadRequestIdRef.current;
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+
       setLoadingData(true);
+      setLoadError(null);
       try {
         const query = new URLSearchParams({
           page: String(targetPage),
@@ -84,26 +123,40 @@ export default function FundsPage() {
         }
 
         const [walletRes, txRes] = await Promise.all([
-          apiFetch<WalletSummaryResponse>("/api/wallet", { token: activeToken }),
+          apiFetch<WalletSummaryResponse>("/api/wallet", {
+            token: activeToken,
+            signal: controller.signal,
+          }),
           apiFetch<WalletTransactionsResponse>(
             `/api/wallet/transactions?${query.toString()}`,
-            { token: activeToken }
+            { token: activeToken, signal: controller.signal }
           ),
         ]);
+        if (requestId !== loadRequestIdRef.current) return;
 
         setSummary(walletRes);
         setTransactions(txRes.transactions);
-        setTotalPages(txRes.pagination.totalPages);
+        const nextTotalPages = Math.max(1, txRes.pagination.totalPages);
+        setTotalPages(nextTotalPages);
+        if (targetPage > nextTotalPages) {
+          setPage(nextTotalPages);
+        }
       } catch (err) {
-        setFeedback({
-          kind: "error",
-          text:
-            err instanceof ApiError
-              ? err.message
-              : "Unable to load virtual wallet data.",
-        });
+        if (
+          requestId !== loadRequestIdRef.current ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
+        // Loader failures stay separate from transfer feedback so one cannot
+        // overwrite the other.
+        setLoadError(
+          err instanceof ApiError
+            ? err.message
+            : "Unable to load virtual wallet data."
+        );
       } finally {
-        setLoadingData(false);
+        if (requestId === loadRequestIdRef.current) setLoadingData(false);
       }
     },
     []
@@ -120,8 +173,18 @@ export default function FundsPage() {
 
     return () => {
       active = false;
+      loadRequestIdRef.current += 1;
+      loadAbortRef.current?.abort();
     };
   }, [loadWalletData, page, token, typeFilter]);
+
+  useEffect(
+    () => () => {
+      loadRequestIdRef.current += 1;
+      loadAbortRef.current?.abort();
+    },
+    []
+  );
 
   if (isLoading) {
     return (
@@ -163,6 +226,7 @@ export default function FundsPage() {
 
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setFeedback(null);
 
     const numericAmount = Number(amountInput);
@@ -197,8 +261,19 @@ export default function FundsPage() {
         )}.`,
       });
 
-      await Promise.all([refreshProfile(), loadWalletData(token, 1, typeFilter)]);
-      setPage(1);
+      // Secondary refreshes must never turn a completed transfer into an
+      // error message in the foreground form.
+      try {
+        await refreshProfile();
+      } catch {
+        // Profile refresh is non-blocking.
+      }
+      if (page === 1) {
+        await loadWalletData(token, 1, typeFilter);
+      } else {
+        // Changing page triggers exactly one page-1 load via the effect.
+        setPage(1);
+      }
     } catch (err) {
       setFeedback({
         kind: "error",
@@ -212,7 +287,9 @@ export default function FundsPage() {
     }
   };
 
-  const balance = summary?.account.balance ?? 0;
+  const showSummaryAmount = (value: number | undefined) =>
+    summary && typeof value === "number" ? formatPKR(value) : "—";
+  const balance = summary?.account.balance;
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-5 px-3 py-6 sm:space-y-6 sm:px-4 sm:py-8">
@@ -235,6 +312,25 @@ export default function FundsPage() {
         </Link>
       </div>
 
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700"
+        >
+          <span>Could not load wallet data: {loadError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              if (token) void loadWalletData(token, page, typeFilter);
+            }}
+            disabled={loadingData}
+            className="rounded-md border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Summary KPI cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -242,12 +338,12 @@ export default function FundsPage() {
             Available Virtual Cash
           </div>
           <div className="mt-1 font-mono text-xl font-bold text-emerald-700">
-            {formatPKR(balance)}
+            {showSummaryAmount(balance)}
           </div>
           <div className="mt-1 text-xs text-slate-400">
             {(summary?.summary.reservedCash ?? 0) > 0
               ? `Withdrawable: ${formatPKR(
-                  summary?.summary.withdrawableBalance ?? balance
+                  summary?.summary.withdrawableBalance ?? balance ?? 0
                 )} (Reserved: ${formatPKR(
                   summary?.summary.reservedCash ?? 0
                 )})`
@@ -260,7 +356,7 @@ export default function FundsPage() {
             Starting Balance Credited
           </div>
           <div className="mt-1 font-mono text-xl font-bold text-slate-900">
-            {formatPKR(summary?.summary.totalInitialCredit ?? 0)}
+            {showSummaryAmount(summary?.summary.totalInitialCredit)}
           </div>
           <div className="mt-1 text-xs text-slate-400">Account onboarding credit</div>
         </div>
@@ -270,7 +366,7 @@ export default function FundsPage() {
             Total Virtual Deposits
           </div>
           <div className="mt-1 font-mono text-xl font-bold text-blue-700">
-            {formatPKR(summary?.summary.totalDeposited ?? 0)}
+            {showSummaryAmount(summary?.summary.totalDeposited)}
           </div>
           <div className="mt-1 text-xs text-slate-400">Added simulation capital</div>
         </div>
@@ -280,7 +376,7 @@ export default function FundsPage() {
             Total Virtual Withdrawals
           </div>
           <div className="mt-1 font-mono text-xl font-bold text-rose-700">
-            {formatPKR(summary?.summary.totalWithdrawn ?? 0)}
+            {showSummaryAmount(summary?.summary.totalWithdrawn)}
           </div>
           <div className="mt-1 text-xs text-slate-400">
             Cash removed from the simulation
@@ -294,6 +390,7 @@ export default function FundsPage() {
           <div className="grid grid-cols-2 border-b border-slate-200">
             <button
               type="button"
+              aria-pressed={mode === "DEPOSIT"}
               onClick={() => {
                 setMode("DEPOSIT");
                 setFeedback(null);
@@ -308,6 +405,7 @@ export default function FundsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={mode === "WITHDRAWAL"}
               onClick={() => {
                 setMode("WITHDRAWAL");
                 setFeedback(null);
@@ -325,6 +423,7 @@ export default function FundsPage() {
           <form onSubmit={handleTransfer} className="space-y-4 p-4 sm:p-5">
             {feedback && (
               <div
+                role={feedback.kind === "success" ? "status" : "alert"}
                 className={`rounded-lg border px-3 py-2 text-xs ${
                   feedback.kind === "success"
                     ? "border-emerald-200 bg-emerald-50 text-emerald-800"
@@ -468,7 +567,7 @@ export default function FundsPage() {
                   </tr>
                 ) : (
                   transactions.map((tx) => {
-                    const meta = TYPE_META[tx.type];
+                    const meta = getTypeMeta(tx.type);
                     return (
                       <tr key={tx.id} className="hover:bg-slate-50/70">
                         <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">
@@ -516,7 +615,7 @@ export default function FundsPage() {
               </div>
             ) : (
               transactions.map((tx) => {
-                const meta = TYPE_META[tx.type];
+                const meta = getTypeMeta(tx.type);
                 return (
                   <article key={tx.id} className="space-y-2 px-4 py-3.5">
                     <div className="flex items-start justify-between gap-3">

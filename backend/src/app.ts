@@ -121,6 +121,29 @@ export function createApp() {
       return;
     }
 
+    // body-parser / Express client errors (malformed JSON, oversized payload)
+    // carry an HTTP 4xx status and must not be reported as 500 server faults.
+    const maybeHttpError = err as Error & {
+      status?: number;
+      statusCode?: number;
+      type?: string;
+    };
+    const httpStatus = maybeHttpError.status ?? maybeHttpError.statusCode;
+    if (
+      typeof httpStatus === "number" &&
+      httpStatus >= 400 &&
+      httpStatus < 500
+    ) {
+      const message =
+        maybeHttpError.type === "entity.parse.failed"
+          ? "Malformed JSON payload."
+          : maybeHttpError.type === "entity.too.large"
+          ? "Request payload is too large."
+          : "Invalid request.";
+      res.status(httpStatus).json({ error: message });
+      return;
+    }
+
     console.error("Unhandled server error:", err);
     res.status(500).json({ error: "Internal server error" });
   });

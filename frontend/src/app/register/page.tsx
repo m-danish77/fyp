@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { GoogleSignInButton } from "@/components/GoogleSignInButton";
@@ -13,8 +14,14 @@ import { subscribeToAuthEvents } from "@/lib/authEvents";
 import { getPasswordValidationError } from "@/lib/passwordPolicy";
 import type { RegisterResponse } from "@/types/auth";
 
+type ResendFeedback = {
+  kind: "success" | "error";
+  message: string;
+};
+
 export default function RegisterPage() {
-  const { register } = useAuth();
+  const router = useRouter();
+  const { register, user, token, isLoading, isSessionRestoring } = useAuth();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,28 +30,73 @@ export default function RegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [registered, setRegistered] = useState<RegisterResponse | null>(null);
   const [resending, setResending] = useState(false);
-  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [resendFeedback, setResendFeedback] = useState<ResendFeedback | null>(
+    null
+  );
   const [verifiedElsewhere, setVerifiedElsewhere] = useState(false);
 
   const google = useGoogleSignIn({
-    onStart: () => setError(null),
+    onStart: () => {
+      setError(null);
+      setVerifiedElsewhere(false);
+      setResendFeedback(null);
+    },
     onError: setError,
   });
   const isBusy = submitting || google.isPending;
 
+  useEffect(() => {
+    if (
+      !isLoading &&
+      !isSessionRestoring &&
+      user &&
+      token &&
+      !submitting &&
+      !google.isPending
+    ) {
+      router.replace("/");
+    }
+  }, [
+    google.isPending,
+    isLoading,
+    isSessionRestoring,
+    router,
+    submitting,
+    token,
+    user,
+  ]);
+
   useEffect(
     () =>
       subscribeToAuthEvents((event) => {
-        if (event === "email-verified") setVerifiedElsewhere(true);
+        if (event === "email-verified") {
+          setVerifiedElsewhere(true);
+          setResendFeedback(null);
+        }
       }),
     []
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (google.isPending) return;
+    if (submitting || google.isPending) return;
 
     setError(null);
+    setVerifiedElsewhere(false);
+    setResendFeedback(null);
+
+    const trimmedFullName = fullName.trim();
+    const trimmedEmail = email.trim();
+
+    if (trimmedFullName.length < 2) {
+      setError("Please enter your full name (at least 2 characters).");
+      return;
+    }
+
+    if (!trimmedEmail) {
+      setError("Enter your email address first.");
+      return;
+    }
 
     const passwordError = getPasswordValidationError(password);
     if (passwordError) {
@@ -60,10 +112,11 @@ export default function RegisterPage() {
     setSubmitting(true);
     try {
       const result = await register({
-        fullName,
-        email,
+        fullName: trimmedFullName,
+        email: trimmedEmail,
         password,
       });
+      setVerifiedElsewhere(false);
       setRegistered(result);
     } catch (err) {
       setError(
@@ -77,18 +130,20 @@ export default function RegisterPage() {
   };
 
   const handleResend = async () => {
-    if (!registered) return;
+    if (!registered || resending) return;
     setResending(true);
-    setResendMessage(null);
+    setResendFeedback(null);
     try {
       const result = await resendVerificationEmail(registered.email);
-      setResendMessage(result.message);
+      setResendFeedback({ kind: "success", message: result.message });
     } catch (err) {
-      setResendMessage(
-        err instanceof ApiError
-          ? err.message
-          : "Unable to resend the verification email. Please try again."
-      );
+      setResendFeedback({
+        kind: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Unable to resend the verification email. Please try again.",
+      });
     } finally {
       setResending(false);
     }
@@ -121,14 +176,20 @@ export default function RegisterPage() {
           </div>
 
           {verifiedElsewhere ? (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+            <div
+              role="status"
+              className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
+            >
               Email verified in another tab. Use the sign-in link below to
               continue.
             </div>
           ) : (
             <>
               {!registered.verificationEmailSent && (
-                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                <div
+                  role="status"
+                  className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
+                >
                   The email could not be sent automatically. Use the resend
                   button below.
                 </div>
@@ -139,9 +200,18 @@ export default function RegisterPage() {
                 not see the email, check your spam or junk folder.
               </div>
 
-              {resendMessage && (
-                <p className="mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
-                  {resendMessage}
+              {resendFeedback && (
+                <p
+                  role={
+                    resendFeedback.kind === "error" ? "alert" : "status"
+                  }
+                  className={
+                    resendFeedback.kind === "error"
+                      ? "mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+                      : "mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800"
+                  }
+                >
+                  {resendFeedback.message}
                 </p>
               )}
 
@@ -190,7 +260,10 @@ export default function RegisterPage() {
         </div>
 
         {error && (
-          <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          <div
+            role="alert"
+            className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+          >
             {error}
           </div>
         )}
@@ -216,6 +289,7 @@ export default function RegisterPage() {
               type="text"
               required
               minLength={2}
+              autoComplete="name"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="e.g. Ali Raza"
@@ -234,6 +308,7 @@ export default function RegisterPage() {
               id="reg-email"
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="ali.raza@example.com"

@@ -1,7 +1,8 @@
 export const PASSWORD_MIN_LENGTH = 8;
+export const PASSWORD_MAX_LENGTH = 100;
 
 export interface PasswordRule {
-  id: "length" | "uppercase" | "number" | "special";
+  id: "length" | "maxLength" | "uppercase" | "number" | "special";
   label: string;
   message: string;
   test: (password: string) => boolean;
@@ -19,6 +20,12 @@ export const PASSWORD_RULES: PasswordRule[] = [
     test: (password) => password.length >= PASSWORD_MIN_LENGTH,
   },
   {
+    id: "maxLength",
+    label: `At most ${PASSWORD_MAX_LENGTH} characters`,
+    message: `Password must be at most ${PASSWORD_MAX_LENGTH} characters.`,
+    test: (password) => password.length <= PASSWORD_MAX_LENGTH,
+  },
+  {
     id: "uppercase",
     label: "At least one uppercase letter (A-Z)",
     message: "Password must include at least one uppercase letter.",
@@ -32,14 +39,14 @@ export const PASSWORD_RULES: PasswordRule[] = [
   },
   {
     id: "special",
-    label: "At least one special character (!@#$%^&*)",
+    label: "At least one special character (e.g. !@#$%^&*)",
     message: "Password must include at least one special character.",
     test: (password) => /[^A-Za-z0-9]/.test(password),
   },
 ];
 
 export const PASSWORD_POLICY_SUMMARY =
-  "Use 8+ characters with at least one uppercase letter, one number, and one special character.";
+  `Use ${PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH} characters with at least one uppercase letter, one number, and one special character.`;
 
 export function getPasswordValidationError(password: string): string | null {
   return PASSWORD_RULES.find((rule) => !rule.test(password))?.message ?? null;

@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   getAxisLabel,
   getCandleIntervalLabel,
@@ -42,6 +49,10 @@ function formatVolume(value: number) {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
   return value.toFixed(0);
+}
+
+function getSeriesPointLabel(index: number) {
+  return `Point ${index + 1}`;
 }
 
 /** Simple moving average with `null` until the first full window. */
@@ -86,6 +97,13 @@ export function PriceChart({
   const [windowSize, setWindowSize] = useState<number | null>(null);
   const [endIndex, setEndIndex] = useState<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const chartId = useId();
+  const chartIdToken = chartId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const gradientId = `chart-area-${chartIdToken}-${symbol.replace(
+    /[^a-zA-Z0-9]/g,
+    ""
+  )}-${timeframe.replace(/[^a-zA-Z0-9]/g, "")}`;
+  const descriptionId = `chart-description-${chartIdToken}`;
   const observerRef = useRef<ResizeObserver | null>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -123,7 +141,9 @@ export function PriceChart({
       close,
       volume: 0,
       timeframe,
-      recordedAt: String(index),
+      // Points have no real timestamps; keep a valid ISO value for shared
+      // helpers while point-mode labels below use their series position.
+      recordedAt: new Date(index * 60_000).toISOString(),
     }));
   }, [candles, points, timeframe]);
 
@@ -176,9 +196,12 @@ export function PriceChart({
     return (
       <div
         ref={attachContainerRef}
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
         className="w-full rounded-lg border border-slate-200 bg-slate-50/70 p-3"
       >
-        <div className="animate-pulse space-y-2.5">
+        <div className="animate-pulse space-y-2.5" aria-hidden="true">
           <div className="h-3 w-48 rounded bg-slate-200/70" />
           <div className="h-52 w-full rounded bg-slate-200/50 sm:h-64" />
           <div className="flex gap-2">
@@ -271,6 +294,10 @@ export function PriceChart({
       ? visibleCount - 1
       : clamp(hoverIndex, 0, visibleCount - 1);
   const activeCandle = visible[activeLocal];
+  const activeSeriesIndex = startIndex + activeLocal;
+  const activeLabel = isLineMode
+    ? getSeriesPointLabel(activeSeriesIndex)
+    : getTooltipLabel(activeCandle.recordedAt, timeframe);
   const activeX = xAt(activeLocal);
   const activeY = yPrice(activeCandle.close);
   const activeIsPositive = activeCandle.close >= activeCandle.open;
@@ -316,11 +343,6 @@ export function PriceChart({
           2
         )} Z`
       : "";
-
-  const gradientId = `chart-area-${symbol.replace(
-    /[^a-zA-Z0-9]/g,
-    ""
-  )}-${timeframe}`;
 
   const priceTicks = Array.from(
     { length: 5 },
@@ -436,7 +458,18 @@ export function PriceChart({
     <div
       ref={attachContainerRef}
       className="w-full rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 sm:p-3"
+      aria-busy={loading || undefined}
     >
+      <p id={descriptionId} className="sr-only">
+        {loading
+          ? `Loading ${timeframe} price history for ${symbol}.`
+          : `Interactive ${getCandleIntervalLabel(timeframe)} price chart for ${symbol}. Use left and right arrow keys to move the crosshair and double-click to reset zoom.`}
+      </p>
+      {loading && (
+        <span role="status" className="sr-only">
+          Loading {timeframe} price history for {symbol}…
+        </span>
+      )}
       <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -624,7 +657,9 @@ export function PriceChart({
           style={{ touchAction: "pan-y" }}
           role="img"
           tabIndex={0}
-          aria-label={`${getCandleIntervalLabel(timeframe)} price chart for ${symbol}, ${visibleCount} candles`}
+          aria-label={`${getCandleIntervalLabel(timeframe)} price chart for ${symbol}, ${visibleCount} ${isLineMode ? "points" : "candles"}`}
+          aria-describedby={descriptionId}
+          aria-busy={loading || undefined}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
@@ -693,7 +728,9 @@ export function PriceChart({
                   }
                   className="fill-slate-400 text-[9px]"
                 >
-                  {getAxisLabel(visible[index].recordedAt, timeframe)}
+                  {isLineMode
+                    ? getSeriesPointLabel(startIndex + index)
+                    : getAxisLabel(visible[index].recordedAt, timeframe)}
                 </text>
               </g>
             );
@@ -911,7 +948,7 @@ export function PriceChart({
             }}
           >
             <div className="mb-1 font-sans font-semibold text-slate-600">
-              {getTooltipLabel(activeCandle.recordedAt, timeframe)}
+              {activeLabel}
             </div>
             <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono">
               <div className="flex justify-between gap-1">
@@ -964,9 +1001,7 @@ export function PriceChart({
         <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
           {hoverIndex !== null ? "Crosshair" : "Latest"}
         </span>
-        <span className="font-sans text-slate-500">
-          {getTooltipLabel(activeCandle.recordedAt, timeframe)}
-        </span>
+        <span className="font-sans text-slate-500">{activeLabel}</span>
         {!isLineMode && (
           <>
             <span>

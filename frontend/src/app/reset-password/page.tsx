@@ -104,7 +104,7 @@ function ResetPasswordContent() {
         <h1 className="text-center text-xl font-bold text-slate-900">
           Password reset
         </h1>
-        <p className="mt-2 text-center text-sm text-slate-600">
+        <p role="status" className="mt-2 text-center text-sm text-slate-600">
           {successMessage}
         </p>
         <Link
@@ -164,7 +164,10 @@ function ResetPasswordContent() {
       </div>
 
       {error && (
-        <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+        <div
+          role="alert"
+          className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+        >
           {error}
         </div>
       )}
@@ -183,7 +186,10 @@ function ResetPasswordContent() {
             autoComplete="new-password"
             aria-describedby="password-requirements"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              if (error) setError(null);
+            }}
             placeholder="Minimum 8 characters"
           />
           <PasswordRequirements password={password} />
@@ -201,7 +207,10 @@ function ResetPasswordContent() {
             required
             autoComplete="new-password"
             value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
+            onChange={(e) => {
+              setConfirmPassword(e.target.value);
+              if (error) setError(null);
+            }}
             placeholder="Re-enter your new password"
           />
           {confirmPassword.length > 0 && confirmPassword !== password && (

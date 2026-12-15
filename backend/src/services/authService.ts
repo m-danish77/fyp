@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma, TransactionType } from "@prisma/client";
 import { env, isEmailConfigured } from "../config/env";
 import { prisma } from "../lib/prisma";
+import { INTERACTIVE_TRANSACTION_OPTIONS } from "../lib/transactionOptions";
 import { invalidateCachedUser } from "../lib/userCache";
 import { AppError } from "../utils/errors";
 import {
@@ -216,13 +217,15 @@ export async function loginUser(input: LoginInput) {
     throw new AppError("Invalid email or password.", 401);
   }
 
-  if (!user.isActive) {
-    throw new AppError(ACCOUNT_DEACTIVATED_MESSAGE, 403);
-  }
-
+  // Verify the password before revealing account status so unauthenticated
+  // callers cannot enumerate deactivated accounts by email address.
   const passwordValid = await bcrypt.compare(input.password, user.passwordHash);
   if (!passwordValid) {
     throw new AppError("Invalid email or password.", 401);
+  }
+
+  if (!user.isActive) {
+    throw new AppError(ACCOUNT_DEACTIVATED_MESSAGE, 403);
   }
 
   if (!user.isVerified) {
@@ -543,28 +546,38 @@ export async function requestPasswordReset(rawEmail: string) {
 
   const token = createOpaqueToken();
 
-  await prisma.$transaction([
-    // Only the newest link should be redeemable.
-    prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),
-    prisma.passwordResetToken.create({
-      data: {
-        userId: user.id,
-        tokenHash: hashOpaqueToken(token),
-        expiresAt: new Date(Date.now() + PASSWORD_RESET_TOKEN_TTL_MS),
-      },
-    }),
-  ]);
+  // Lock the user row so concurrent reset requests cannot interleave their
+  // delete+create pair and leave more than the newest link redeemable.
+  const createdToken = await prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
+      // Only the newest link should be redeemable.
+      await tx.passwordResetToken.deleteMany({
+        where: { userId: user.id },
+      });
+      return tx.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashOpaqueToken(token),
+          expiresAt: new Date(Date.now() + PASSWORD_RESET_TOKEN_TTL_MS),
+        },
+        select: { id: true },
+      });
+    },
+    INTERACTIVE_TRANSACTION_OPTIONS
+  );
 
   try {
     await sendPasswordResetEmail(user.email, token);
   } catch (error) {
-    // Stay generic in the response, but discard the link that never arrived.
+    // Stay generic in the response, but discard only the link that never
+    // arrived; a newer concurrent request may already own the user's tokens.
     console.error(
       `Failed to send password reset email to ${user.email}:`,
       error
     );
     await prisma.passwordResetToken
-      .deleteMany({ where: { userId: user.id } })
+      .deleteMany({ where: { id: createdToken.id } })
       .catch(() => undefined);
   }
 
@@ -579,6 +592,7 @@ export async function resetPassword(token: string, newPassword: string) {
   const resetToken = await prisma.passwordResetToken.findUnique({
     where: { tokenHash: hashOpaqueToken(token) },
     select: {
+      id: true,
       userId: true,
       expiresAt: true,
       user: { select: { isActive: true } },
@@ -595,14 +609,14 @@ export async function resetPassword(token: string, newPassword: string) {
 
   if (!resetToken.user.isActive) {
     await prisma.passwordResetToken.deleteMany({
-      where: { userId: resetToken.userId },
+      where: { id: resetToken.id },
     });
     throw new AppError(ACCOUNT_DEACTIVATED_MESSAGE, 403);
   }
 
   if (resetToken.expiresAt.getTime() <= Date.now()) {
     await prisma.passwordResetToken.deleteMany({
-      where: { userId: resetToken.userId },
+      where: { id: resetToken.id },
     });
     throw new AppError(
       "This password reset link has expired. Request a new one from the login page.",
@@ -613,15 +627,29 @@ export async function resetPassword(token: string, newPassword: string) {
 
   const passwordHash = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
 
-  await prisma.$transaction([
-    prisma.user.update({
+  await prisma.$transaction(async (tx) => {
+    // Consume this exact token atomically. Two concurrent submissions of the
+    // same link would otherwise both pass the read check and update the user.
+    const consumed = await tx.passwordResetToken.deleteMany({
+      where: { id: resetToken.id },
+    });
+    if (consumed.count === 0) {
+      throw new AppError(
+        "This password reset link is invalid or has already been used.",
+        400,
+        "INVALID_PASSWORD_RESET_TOKEN"
+      );
+    }
+
+    await tx.user.update({
       where: { id: resetToken.userId },
       data: { passwordHash, isVerified: true },
-    }),
-    prisma.passwordResetToken.deleteMany({
+    });
+    // Any other outstanding reset links for this account are now obsolete.
+    await tx.passwordResetToken.deleteMany({
       where: { userId: resetToken.userId },
-    }),
-  ]);
+    });
+  });
   invalidateCachedUser(resetToken.userId);
 
   return {

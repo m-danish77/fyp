@@ -1,6 +1,6 @@
 import { OrderStatus, PriceTimeframe, Prisma, Stock } from "@prisma/client";
 import { env } from "../config/env";
-import { SAMPLE_INDICES } from "../data/sampleStocks";
+import { buildSimulatedIndices } from "./marketData/indices";
 import { prisma } from "../lib/prisma";
 import { deleteCacheKeys } from "../lib/redis";
 import { MARKET_OVERVIEW_CACHE_KEY, setCachedQuotes } from "./marketCache";
@@ -62,7 +62,9 @@ function computeNextSimulatedPrice(
   const nextLow = isNewTradingDay
     ? Math.min(current, nextPrice)
     : Math.min(Number(stock.lowPrice), nextPrice);
-  const nextOpen = isNewTradingDay ? nextPrice : Number(stock.openPrice);
+  // The first tick of a session opens at the prior close (the price before
+  // this tick), so the new candle's open is inside its own high/low range.
+  const nextOpen = isNewTradingDay ? current : Number(stock.openPrice);
   const volumeDelta = BigInt(500 + Math.floor(Math.random() * 14500));
 
   return {
@@ -73,30 +75,6 @@ function computeNextSimulatedPrice(
     nextPrevClose: prevClose,
     volumeDelta,
   };
-}
-
-export function buildSimulatedIndices(quotes: MarketQuote[]): MarketIndexQuote[] {
-  if (quotes.length === 0) {
-    return SAMPLE_INDICES;
-  }
-
-  const avgPct =
-    quotes.reduce((acc, q) => acc + q.changePercent, 0) / quotes.length;
-
-  return SAMPLE_INDICES.map((baseIdx, idx) => {
-    const baseClose = baseIdx.value - baseIdx.change;
-    const multiplier = idx === 0 ? 1 : 1.08;
-    const pct = round2(avgPct * multiplier);
-    const value = round2(baseClose * (1 + pct / 100));
-    const change = round2(value - baseClose);
-    return {
-      name: baseIdx.name,
-      value,
-      change,
-      changePercent: pct,
-      isSimulated: true,
-    };
-  });
 }
 
 let isTickRunning = false;
@@ -201,6 +179,7 @@ export async function runMarketSimulationTick(): Promise<{
         highPrice: new Prisma.Decimal(nextHigh),
         lowPrice: new Prisma.Decimal(nextLow),
         volume: nextVolume,
+        updatedAt: now,
         ...(isNewTradingDay
           ? {
               previousClose: new Prisma.Decimal(nextPrevClose),
@@ -294,14 +273,9 @@ export async function runMarketSimulationTick(): Promise<{
       movedStockIds.push(updatedStock.id);
     }
 
-    // Send the writes in a few batched transactions so the simulator uses far
-    // fewer network round trips while still keeping each batch atomic.
-    const WRITE_BATCH_SIZE = 30;
-    for (let index = 0; index < operations.length; index += WRITE_BATCH_SIZE) {
-      await prisma.$transaction(
-        operations.slice(index, index + WRITE_BATCH_SIZE)
-      );
-    }
+    // Send all tick writes in a single transaction so partial batches can never
+    // commit stock updates without matching their candles/history.
+    await prisma.$transaction(operations);
 
     // Evaluate open LIMIT orders for stocks that ticked and emit matched/rejected events.
     let matchedOrdersCount = 0;
@@ -330,13 +304,6 @@ export async function runMarketSimulationTick(): Promise<{
       allRejectedOrderIds.push(...matchRes.rejectedOrderIds);
     }
 
-    if (allMatchedTrades.length > 0 || allRejectedOrderIds.length > 0) {
-      await broadcastLimitMatchEvents(
-        { trades: allMatchedTrades, rejectedOrderIds: allRejectedOrderIds },
-        now.toISOString()
-      );
-    }
-
     const indices = buildSimulatedIndices(updatedQuotes);
     await Promise.all([
       setCachedQuotes(updatedQuotes),
@@ -350,6 +317,19 @@ export async function runMarketSimulationTick(): Promise<{
       quotes: updatedQuotes,
       timestamp: now.toISOString(),
     });
+
+    // Notification fan-out must never block price-tick publication after the
+    // tick's writes have already committed.
+    if (allMatchedTrades.length > 0 || allRejectedOrderIds.length > 0) {
+      try {
+        await broadcastLimitMatchEvents(
+          { trades: allMatchedTrades, rejectedOrderIds: allRejectedOrderIds },
+          now.toISOString()
+        );
+      } catch (err) {
+        console.error("[Market Simulator] Limit event broadcast failed:", err);
+      }
+    }
 
     return {
       updatedCount: updatedQuotes.length,

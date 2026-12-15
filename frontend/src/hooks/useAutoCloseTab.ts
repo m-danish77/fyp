@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /** Seconds the user gets to read the result before the tab closes itself. */
 const AUTO_CLOSE_SECONDS = 6;
@@ -17,6 +17,7 @@ const AUTO_CLOSE_SECONDS = 6;
 export function useAutoCloseTab() {
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [closeBlocked, setCloseBlocked] = useState(false);
+  const closeAttemptRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const start = useCallback(() => {
     setCloseBlocked(false);
@@ -31,8 +32,24 @@ export function useAutoCloseTab() {
   /** Retries closing from a click, which some browsers require. */
   const closeNow = useCallback(() => {
     window.close();
-    window.setTimeout(() => setCloseBlocked(true), 500);
+    if (closeAttemptRef.current !== null) {
+      clearTimeout(closeAttemptRef.current);
+    }
+    closeAttemptRef.current = setTimeout(() => {
+      closeAttemptRef.current = null;
+      setCloseBlocked(true);
+    }, 500);
   }, []);
+
+  useEffect(
+    () => () => {
+      if (closeAttemptRef.current !== null) {
+        clearTimeout(closeAttemptRef.current);
+        closeAttemptRef.current = null;
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (secondsLeft === null) return;

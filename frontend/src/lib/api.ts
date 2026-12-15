@@ -1,6 +1,8 @@
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
+export const AUTH_UNAUTHORIZED_EVENT = "psx-auth-unauthorized";
+
 export class ApiError extends Error {
   public readonly status: number;
   public readonly code?: string;
@@ -34,13 +36,46 @@ export async function apiFetch<T>(
     headers: requestHeaders,
   });
 
-  const data = await response.json().catch(() => ({}));
+  const raw = await response.text();
+  let data: unknown = undefined;
+  if (raw.trim().length > 0) {
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      // Non-JSON responses are only valid for successful empty/plain bodies;
+      // surface a useful error instead of throwing a parse exception.
+      data = undefined;
+    }
+  }
+
   if (!response.ok) {
-    const payload = data as { error?: string; code?: string };
+    const payload =
+      data && typeof data === "object"
+        ? (data as { error?: string; code?: string })
+        : {};
+    // An authenticated request rejected with 401 means the stored session is
+    // no longer valid (expired token, deactivated account, or deleted user).
+    if (
+      response.status === 401 &&
+      token &&
+      typeof window !== "undefined"
+    ) {
+      window.dispatchEvent(
+        new CustomEvent(AUTH_UNAUTHORIZED_EVENT, { detail: { token } })
+      );
+    }
     throw new ApiError(
-      payload.error ?? "Request failed",
+      payload.error ??
+        (response.statusText || `Request failed (${response.status})`),
       response.status,
       payload.code
+    );
+  }
+
+  if (raw.trim().length > 0 && data === undefined) {
+    throw new ApiError(
+      "Server returned an invalid response.",
+      response.status
     );
   }
 

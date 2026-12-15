@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { FALLBACK_INDICES } from "@/data/mockDashboard";
-import { API_BASE_URL } from "@/lib/api";
+import { API_BASE_URL, AUTH_UNAUTHORIZED_EVENT } from "@/lib/api";
 import { IndexPreview, MarketQuote } from "@/types/market";
 import {
   ServerWsMessage,
@@ -36,12 +36,22 @@ interface RealtimeContextValue {
   lastPortfolioEvent: WsPortfolioEventPayload | null;
 }
 
+interface StoredOrderEvent {
+  token: string;
+  payload: WsOrderEventPayload;
+}
+
+interface StoredPortfolioEvent {
+  token: string;
+  payload: WsPortfolioEventPayload;
+}
+
 const RealtimeContext = createContext<RealtimeContextValue | undefined>(
   undefined
 );
 
 export function RealtimeProvider({ children }: { children: React.ReactNode }) {
-  const { token, refreshProfile } = useAuth();
+  const { token, user, refreshProfile } = useAuth();
   const [connectionState, setConnectionState] =
     useState<WsConnectionState>("connecting");
   const [marketStatus, setMarketStatus] = useState<
@@ -52,28 +62,26 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     Record<string, MarketQuote>
   >({});
   const [lastTickAt, setLastTickAt] = useState<string | null>(null);
-  const [lastOrderEvent, setLastOrderEvent] =
-    useState<WsOrderEventPayload | null>(null);
-  const [lastPortfolioEvent, setLastPortfolioEvent] =
-    useState<WsPortfolioEventPayload | null>(null);
+  // User-scoped events are stored with the token that received them so a
+  // token change (logout or account switch) hides them synchronously.
+  const [storedOrderEvent, setStoredOrderEvent] =
+    useState<StoredOrderEvent | null>(null);
+  const [storedPortfolioEvent, setStoredPortfolioEvent] =
+    useState<StoredPortfolioEvent | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const tokenRef = useRef<string | null>(token);
+  const userIdRef = useRef<string | null>(user?.id ?? null);
   const refreshProfileRef = useRef(refreshProfile);
 
   useEffect(() => {
     tokenRef.current = token;
+    userIdRef.current = user?.id ?? null;
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "auth", token: token ?? null }));
     }
-    if (!token) {
-      Promise.resolve().then(() => {
-        setLastOrderEvent(null);
-        setLastPortfolioEvent(null);
-      });
-    }
-  }, [token]);
+  }, [token, user?.id]);
 
   useEffect(() => {
     refreshProfileRef.current = refreshProfile;
@@ -84,6 +92,16 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let attempt = 0;
 
+    function scheduleReconnect() {
+      if (!active) return;
+      attempt += 1;
+      const delayMs = Math.min(15_000, 1500 * Math.pow(1.6, attempt - 1));
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, delayMs);
+    }
+
     function connect() {
       if (!active) return;
 
@@ -93,6 +111,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         ws = new WebSocket(wsUrl);
       } catch {
         setConnectionState("disconnected");
+        scheduleReconnect();
         return;
       }
 
@@ -137,12 +156,38 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        if (msg.type === "auth:error") {
+          const activeToken = tokenRef.current;
+          if (activeToken) {
+            window.dispatchEvent(
+              new CustomEvent(AUTH_UNAUTHORIZED_EVENT, {
+                detail: { token: activeToken },
+              })
+            );
+          }
+          return;
+        }
+
         if (msg.type === "order:updated") {
-          setLastOrderEvent({
-            order: msg.order,
-            trade: msg.trade ?? null,
-            buyingPower: msg.buyingPower,
-            timestamp: msg.timestamp,
+          const activeToken = tokenRef.current;
+          const activeUserId = userIdRef.current;
+          if (
+            !activeToken ||
+            !activeUserId ||
+            msg.userId !== activeUserId
+          ) {
+            return;
+          }
+          setStoredOrderEvent({
+            token: activeToken,
+            payload: {
+              userId: msg.userId,
+              order: msg.order,
+              trade: msg.trade ?? null,
+              buyingPower: msg.buyingPower,
+              timestamp: msg.timestamp,
+              receivedAtMs: Date.now(),
+            },
           });
           if (msg.trade) {
             void refreshProfileRef.current().catch(() => undefined);
@@ -151,10 +196,24 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (msg.type === "portfolio:updated") {
-          setLastPortfolioEvent({
-            summary: msg.summary,
-            holdings: msg.holdings,
-            timestamp: msg.timestamp,
+          const activeToken = tokenRef.current;
+          const activeUserId = userIdRef.current;
+          if (
+            !activeToken ||
+            !activeUserId ||
+            msg.userId !== activeUserId
+          ) {
+            return;
+          }
+          setStoredPortfolioEvent({
+            token: activeToken,
+            payload: {
+              userId: msg.userId,
+              summary: msg.summary,
+              holdings: msg.holdings,
+              timestamp: msg.timestamp,
+              receivedAtMs: Date.now(),
+            },
           });
         }
       };
@@ -165,9 +224,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         }
         if (!active) return;
         setConnectionState("disconnected");
-        attempt += 1;
-        const delayMs = Math.min(15_000, 1500 * Math.pow(1.6, attempt - 1));
-        reconnectTimer = setTimeout(connect, delayMs);
+        scheduleReconnect();
       };
 
       ws.onerror = () => {
@@ -189,6 +246,15 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       }
     };
   }, []);
+
+  const lastOrderEvent =
+    token && storedOrderEvent?.token === token
+      ? storedOrderEvent.payload
+      : null;
+  const lastPortfolioEvent =
+    token && storedPortfolioEvent?.token === token
+      ? storedPortfolioEvent.payload
+      : null;
 
   const value = useMemo<RealtimeContextValue>(
     () => ({

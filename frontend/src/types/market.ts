@@ -32,7 +32,7 @@ export interface StockPreview {
   high: number;
   low: number;
   volume: number;
-  isSimulated: true;
+  isSimulated: boolean;
 }
 
 export interface MarketQuote extends StockPreview {
@@ -87,7 +87,7 @@ export interface IndexPreview {
   value: number;
   change: number;
   changePercent: number;
-  isSimulated: true;
+  isSimulated: boolean;
 }
 
 export interface MarketPreviewResponse {

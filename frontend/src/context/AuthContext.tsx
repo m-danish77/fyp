@@ -5,9 +5,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
-import { ApiError, apiFetch } from "@/lib/api";
+import {
+  AUTH_UNAUTHORIZED_EVENT,
+  ApiError,
+  apiFetch,
+} from "@/lib/api";
 import {
   AccountSummary,
   AuthProfileResponse,
@@ -74,14 +79,23 @@ function writeCachedProfile(
   user: AuthUser,
   account: AccountSummary | null
 ): void {
-  localStorage.setItem(
-    PROFILE_STORAGE_KEY,
-    JSON.stringify({ user, account } satisfies CachedProfile)
-  );
+  try {
+    localStorage.setItem(
+      PROFILE_STORAGE_KEY,
+      JSON.stringify({ user, account } satisfies CachedProfile)
+    );
+  } catch {
+    // Storage can be unavailable in private modes or when quota is exhausted.
+  }
 }
 
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function removeStoredSession(): void {
+  try {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(PROFILE_STORAGE_KEY);
+  } catch {
+    // Ignore storage failures during logout.
+  }
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -94,13 +108,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [sessionRestoreAttempt, setSessionRestoreAttempt] =
     useState<number>(0);
 
+  // The token whose profile state is currently allowed to be applied. Requests
+  // started for an older token (after logout or a different login) must not
+  // overwrite the new session.
+  const sessionTokenRef = useRef<string | null>(null);
+  const profileRequestIdRef = useRef(0);
+  const requestAbortRef = useRef<AbortController | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryResolveRef = useRef<(() => void) | null>(null);
+
+  const cancelPendingRetry = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    if (retryResolveRef.current) {
+      const resolve = retryResolveRef.current;
+      retryResolveRef.current = null;
+      resolve();
+    }
+  }, []);
+
+  const abortInFlightRequest = useCallback(() => {
+    if (requestAbortRef.current) {
+      requestAbortRef.current.abort();
+      requestAbortRef.current = null;
+    }
+    cancelPendingRetry();
+  }, [cancelPendingRetry]);
+
   const clearSession = useCallback(() => {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
-    localStorage.removeItem(PROFILE_STORAGE_KEY);
+    sessionTokenRef.current = null;
+    profileRequestIdRef.current += 1;
+    abortInFlightRequest();
+    removeStoredSession();
     setToken(null);
     setUser(null);
     setAccount(null);
-  }, []);
+    setIsSessionRestoring(false);
+    setSessionRestoreAttempt(0);
+  }, [abortInFlightRequest]);
 
   /**
    * Loads the authenticated profile. A sleeping backend (for example, a free
@@ -112,54 +159,98 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    */
   const loadMe = useCallback(
     async (activeToken: string, onRetry?: (attempt: number) => void) => {
+      const requestId = ++profileRequestIdRef.current;
+      abortInFlightRequest();
+
+      const controller = new AbortController();
+      requestAbortRef.current = controller;
+      const isCurrentRequest = () =>
+        requestId === profileRequestIdRef.current &&
+        sessionTokenRef.current === activeToken &&
+        !controller.signal.aborted;
+
       let lastError: unknown;
 
-      for (let attempt = 0; attempt < PROFILE_REQUEST_ATTEMPTS; attempt++) {
-        try {
-          const profile = await apiFetch<AuthProfileResponse>("/api/auth/me", {
-            token: activeToken,
-          });
-          setUser(profile.user);
-          setAccount(profile.account);
-          writeCachedProfile(profile.user, profile.account);
-          return;
-        } catch (error) {
-          lastError = error;
-          const isTransient = !(error instanceof ApiError) || error.status >= 500;
+      try {
+        for (
+          let attempt = 0;
+          attempt < PROFILE_REQUEST_ATTEMPTS;
+          attempt++
+        ) {
+          try {
+            const profile = await apiFetch<AuthProfileResponse>(
+              "/api/auth/me",
+              {
+                token: activeToken,
+                signal: controller.signal,
+              }
+            );
+            if (!isCurrentRequest()) return;
 
-          if (!isTransient || attempt === PROFILE_REQUEST_ATTEMPTS - 1) {
-            throw error;
+            setUser(profile.user);
+            setAccount(profile.account);
+            writeCachedProfile(profile.user, profile.account);
+            return;
+          } catch (error) {
+            lastError = error;
+            if (!isCurrentRequest()) return;
+
+            const isTransient =
+              !(error instanceof ApiError) || error.status >= 500;
+
+            if (!isTransient || attempt === PROFILE_REQUEST_ATTEMPTS - 1) {
+              throw error;
+            }
+
+            onRetry?.(attempt + 1);
+            await new Promise<void>((resolve) => {
+              retryResolveRef.current = resolve;
+              retryTimerRef.current = setTimeout(() => {
+                retryTimerRef.current = null;
+                retryResolveRef.current = null;
+                resolve();
+              }, 1500 * (attempt + 1));
+            });
+            if (!isCurrentRequest()) return;
           }
+        }
 
-          onRetry?.(attempt + 1);
-          await wait(1500 * (attempt + 1));
+        throw lastError;
+      } finally {
+        if (requestAbortRef.current === controller) {
+          requestAbortRef.current = null;
         }
       }
-
-      throw lastError;
     },
-    []
+    [abortInFlightRequest]
   );
 
   useEffect(() => {
     let active = true;
 
     Promise.resolve().then(async () => {
-      const saved = localStorage.getItem(TOKEN_STORAGE_KEY);
+      let saved: string | null = null;
+      try {
+        saved = localStorage.getItem(TOKEN_STORAGE_KEY);
+      } catch {
+        saved = null;
+      }
+
+      if (!active) return;
+
       if (!saved) {
-        if (active) setIsLoading(false);
+        setIsLoading(false);
         return;
       }
 
-      if (active) {
-        setIsSessionRestoring(true);
-        setSessionRestoreAttempt(0);
-      }
+      sessionTokenRef.current = saved;
+      setIsSessionRestoring(true);
+      setSessionRestoreAttempt(0);
 
       // Show the last known profile immediately, then validate it in the
       // background. This keeps the app usable while a cold backend wakes up.
       const cached = readCachedProfile();
-      if (cached && active) {
+      if (cached) {
         setUser(cached.user);
         setAccount(cached.account);
         setToken(saved);
@@ -170,9 +261,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await loadMe(saved, (attempt) => {
           if (active) setSessionRestoreAttempt(attempt);
         });
-        if (active) setToken(saved);
+        if (active && sessionTokenRef.current === saved) setToken(saved);
       } catch (error) {
-        if (!active) return;
+        if (!active || sessionTokenRef.current !== saved) return;
 
         // Only a rejected session should sign the user out. Network errors and
         // 5xx responses are temporary and must not erase a valid token.
@@ -182,7 +273,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ) {
           clearSession();
         } else if (!cached) {
-          setToken(saved);
+          // Never leave a token in state without its matching user profile.
+          // The saved token stays in storage so a later visit can retry.
+          sessionTokenRef.current = null;
         }
       } finally {
         if (active) {
@@ -198,13 +291,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [clearSession, loadMe]);
 
-  const applyAuth = useCallback((res: AuthResponse) => {
-    localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
-    writeCachedProfile(res.user, res.account);
-    setToken(res.token);
-    setUser(res.user);
-    setAccount(res.account);
-  }, []);
+  useEffect(() => {
+    return () => {
+      profileRequestIdRef.current += 1;
+      abortInFlightRequest();
+    };
+  }, [abortInFlightRequest]);
+
+  useEffect(() => {
+    const handleUnauthorized = (event: Event) => {
+      const unauthorizedToken = (
+        event as CustomEvent<{ token?: string }>
+      ).detail?.token;
+      if (unauthorizedToken && sessionTokenRef.current === unauthorizedToken) {
+        clearSession();
+      }
+    };
+
+    window.addEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
+    return () => {
+      window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
+    };
+  }, [clearSession]);
+
+  const applyAuth = useCallback(
+    (res: AuthResponse) => {
+      // Cancel any in-flight restore/refresh for a previous token before
+      // publishing the new session.
+      sessionTokenRef.current = res.token;
+      profileRequestIdRef.current += 1;
+      abortInFlightRequest();
+      try {
+        localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
+      } catch {
+        // The in-memory session still works if storage is unavailable.
+      }
+      writeCachedProfile(res.user, res.account);
+      setToken(res.token);
+      setUser(res.user);
+      setAccount(res.account);
+      setIsLoading(false);
+      setIsSessionRestoring(false);
+      setSessionRestoreAttempt(0);
+    },
+    [abortInFlightRequest]
+  );
 
   const login = useCallback(
     async (payload: LoginPayload) => {
@@ -244,22 +375,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     if (!token) return;
-    await loadMe(token);
-  }, [loadMe, token]);
+    try {
+      await loadMe(token);
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.status === 401 || error.status === 403)
+      ) {
+        if (sessionTokenRef.current === token) clearSession();
+        return;
+      }
+      throw error;
+    }
+  }, [clearSession, loadMe, token]);
 
   const updateProfile = useCallback(
     async (payload: { fullName: string }) => {
-      if (!token) return;
-      const updated = await apiFetch<AuthProfileResponse>("/api/users/profile", {
-        method: "PATCH",
-        token,
-        body: JSON.stringify(payload),
-      });
-      setUser(updated.user);
-      setAccount(updated.account);
-      writeCachedProfile(updated.user, updated.account);
+      if (!token) {
+        throw new Error("You must be signed in to update your profile.");
+      }
+      try {
+        const updated = await apiFetch<AuthProfileResponse>(
+          "/api/users/profile",
+          {
+            method: "PATCH",
+            token,
+            body: JSON.stringify(payload),
+          }
+        );
+        if (sessionTokenRef.current !== token) return;
+        setUser(updated.user);
+        setAccount(updated.account);
+        writeCachedProfile(updated.user, updated.account);
+      } catch (error) {
+        if (
+          error instanceof ApiError &&
+          (error.status === 401 || error.status === 403)
+        ) {
+          if (sessionTokenRef.current === token) clearSession();
+        }
+        throw error;
+      }
     },
-    [token]
+    [clearSession, token]
   );
 
   return (

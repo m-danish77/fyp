@@ -11,7 +11,7 @@ import { invalidateCachedUser } from "../lib/userCache";
 import { AppError } from "../utils/errors";
 import { invalidateMarketCache } from "./marketCache";
 import { formatStockQuote, marketDataService } from "./marketData";
-import { buildSimulatedIndices } from "./marketSimulator";
+import { buildSimulatedIndices } from "./marketData/indices";
 import { cancelUserOrder, formatOrderDto } from "./orderService";
 import { broadcastLimitMatchEvents } from "./orderEventPublisher";
 import { getPortfolioSummary } from "./portfolioService";
@@ -399,14 +399,16 @@ export async function createAdminStock(input: CreateAdminStockInput) {
   const previousClose = input.previousClose ?? currentPrice;
   const openPrice = input.openPrice ?? previousClose;
   const highPrice = Math.max(
-    input.highPrice ?? Math.max(currentPrice, openPrice),
+    input.highPrice ?? Math.max(currentPrice, openPrice, previousClose),
     currentPrice,
-    openPrice
+    openPrice,
+    previousClose
   );
   const lowPrice = Math.min(
-    input.lowPrice ?? Math.min(currentPrice, openPrice),
+    input.lowPrice ?? Math.min(currentPrice, openPrice, previousClose),
     currentPrice,
-    openPrice
+    openPrice,
+    previousClose
   );
   const volume = BigInt(Math.max(0, Math.round(input.volume ?? 100000)));
   const d1Bucket = getDayBucketUtc(new Date());

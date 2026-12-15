@@ -25,16 +25,30 @@ function ProfileDetailsForm({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingProfile) return;
+
     setProfileMsg(null);
     setProfileErr(null);
+
+    const trimmedFullName = fullName.trim();
+    if (trimmedFullName.length < 2) {
+      setProfileErr("Full name must be at least 2 characters.");
+      return;
+    }
+
     setSavingProfile(true);
     try {
-      await updateProfile({ fullName });
+      await updateProfile({ fullName: trimmedFullName });
+      setFullName(trimmedFullName);
       setProfileMsg("Profile updated successfully.");
     } catch (err) {
-      setProfileErr(
-        err instanceof ApiError ? err.message : "Failed to update profile."
-      );
+      if (err instanceof ApiError) {
+        setProfileErr(err.message);
+      } else if (err instanceof Error && err.message) {
+        setProfileErr(err.message);
+      } else {
+        setProfileErr("Failed to update profile.");
+      }
     } finally {
       setSavingProfile(false);
     }
@@ -78,6 +92,7 @@ function ProfileDetailsForm({
       <div className="max-w-xl">
         <form
           onSubmit={handleSaveProfile}
+          aria-busy={savingProfile}
           className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6"
         >
           <h2 className="text-base font-semibold text-slate-900">
@@ -85,36 +100,57 @@ function ProfileDetailsForm({
           </h2>
 
           {profileMsg && (
-            <p className="rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            <p
+              role="status"
+              className="rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-700"
+            >
               {profileMsg}
             </p>
           )}
           {profileErr && (
-            <p className="rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <p
+              role="alert"
+              className="rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-700"
+            >
               {profileErr}
             </p>
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
+            <label
+              htmlFor="profile-full-name"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
               Full Name
             </label>
             <input
+              id="profile-full-name"
               type="text"
               required
               minLength={2}
+              autoComplete="name"
+              disabled={savingProfile}
               value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              onChange={(e) => {
+                setFullName(e.target.value);
+                setProfileMsg(null);
+                setProfileErr(null);
+              }}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
+            <label
+              htmlFor="profile-email"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
               Email Address
             </label>
             <input
+              id="profile-email"
               type="email"
+              autoComplete="email"
               readOnly
               value={user.email}
               className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600"
@@ -135,11 +171,14 @@ function ProfileDetailsForm({
 }
 
 export default function ProfilePage() {
-  const { user, account, isLoading, updateProfile, logout } = useAuth();
+  const { user, account, token, isLoading, updateProfile, logout } = useAuth();
 
   if (isLoading) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-12 text-center text-sm text-slate-500">
+      <div
+        role="status"
+        className="mx-auto max-w-3xl px-4 py-12 text-center text-sm text-slate-500"
+      >
         Loading your profile...
       </div>
     );
@@ -176,7 +215,7 @@ export default function ProfilePage() {
 
   return (
     <ProfileDetailsForm
-      key={user.id}
+      key={`${user.id}:${token ?? ""}`}
       user={user}
       account={account}
       updateProfile={updateProfile}

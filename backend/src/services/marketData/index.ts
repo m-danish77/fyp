@@ -14,6 +14,7 @@ export type {
 export { HISTORY_RANGES, HISTORY_RANGE_CONFIG } from "./historyRange";
 export { buildSyntheticHistory } from "./syntheticHistory";
 export { formatStockQuote } from "./postgresMarketProvider";
+export { buildSimulatedIndices } from "./indices";
 
 /**
  * Active market-data service instance used across REST routes, trading engine,

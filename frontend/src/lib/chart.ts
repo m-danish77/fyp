@@ -223,7 +223,7 @@ function startOfWeekUtc(date: Date): Date {
   return new Date(day.getTime() - offset * DAY);
 }
 
-function alignEnd(
+function alignBucket(
   now: Date,
   timeframe: ChartTimeframe,
   intervalMs: number
@@ -231,6 +231,33 @@ function alignEnd(
   if (timeframe === "1Y") return startOfWeekUtc(now);
   if (timeframe === "1W" || timeframe === "1M") return startOfDayUtc(now);
   return new Date(Math.floor(now.getTime() / intervalMs) * intervalMs);
+}
+
+function alignEnd(
+  now: Date,
+  timeframe: ChartTimeframe,
+  intervalMs: number
+): Date {
+  return alignBucket(now, timeframe, intervalMs);
+}
+
+/**
+ * True when a candle's recordedAt belongs to the bucket currently in progress
+ * for the selected timeframe. Only the live bucket may be overlaid with the
+ * latest quote; closed historical buckets must stay immutable.
+ */
+export function isCurrentCandleBucket(
+  recordedAt: string,
+  timeframe: ChartTimeframe,
+  now: Date = new Date()
+): boolean {
+  const date = new Date(recordedAt);
+  if (Number.isNaN(date.getTime())) return false;
+  const intervalMs = CANDLE_CONFIG[timeframe].intervalMs;
+  return (
+    alignBucket(date, timeframe, intervalMs).getTime() ===
+    alignBucket(now, timeframe, intervalMs).getTime()
+  );
 }
 
 /**

@@ -24,13 +24,23 @@ export default function ForgotPasswordPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setSubmitting(true);
+    if (submitting) return;
 
+    setError(null);
+    setMessage(null);
+    setResetElsewhere(false);
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError("Enter your email address first.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
-      const result = await requestPasswordReset(email);
+      const result = await requestPasswordReset(trimmedEmail);
       setMessage(result.message);
-      setSubmittedEmail(email.trim());
+      setSubmittedEmail(trimmedEmail);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -46,6 +56,7 @@ export default function ForgotPasswordPage() {
     setSubmittedEmail(null);
     setMessage(null);
     setError(null);
+    setResetElsewhere(false);
   };
 
   return (
@@ -53,7 +64,7 @@ export default function ForgotPasswordPage() {
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
         {submittedEmail ? (
           <>
-            <div className="mb-5 text-center">
+            <div role="status" className="mb-5 text-center">
               <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-emerald-600 text-lg text-white">
                 {resetElsewhere ? "✓" : "✉"}
               </div>
@@ -127,7 +138,10 @@ export default function ForgotPasswordPage() {
             </div>
 
             {error && (
-              <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+              <div
+                role="alert"
+                className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+              >
                 {error}
               </div>
             )}
@@ -144,6 +158,7 @@ export default function ForgotPasswordPage() {
                   id="forgot-email"
                   type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="trader@example.com"

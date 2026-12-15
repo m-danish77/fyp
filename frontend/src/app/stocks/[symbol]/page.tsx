@@ -9,16 +9,14 @@ import { PriceChart } from "@/components/PriceChart";
 import { TimeframeSelector } from "@/components/TimeframeSelector";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
-import {
-  FALLBACK_STOCKS,
-  formatPKR,
-  INITIAL_VIRTUAL_CASH_PKR,
-} from "@/data/mockDashboard";
+import { FALLBACK_STOCKS, formatPKR } from "@/data/mockDashboard";
+import { usePortfolio } from "@/hooks/usePortfolio";
 import { useStockHistory } from "@/hooks/useStockHistory";
 import { toMarketQuote } from "@/hooks/useStocks";
 import { useWatchlist } from "@/hooks/useWatchlist";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 import { getTimeframeLabel, getTooltipLabel } from "@/lib/chart";
+import { formatVolume, getChangeDirection } from "@/lib/format";
 import {
   ChartTimeframe,
   MarketQuote,
@@ -26,16 +24,30 @@ import {
   StockDetailResponse,
 } from "@/types/market";
 
+function decodeSymbolParam(raw: string | undefined): string {
+  if (!raw) return "OGDC";
+  try {
+    return decodeURIComponent(raw).toUpperCase();
+  } catch {
+    return raw.toUpperCase();
+  }
+}
+
 function StockDetailsContent() {
   const params = useParams<{ symbol: string }>();
-  const symbolParam = decodeURIComponent(params?.symbol ?? "OGDC").toUpperCase();
-  const { user, account } = useAuth();
+  const symbolParam = decodeSymbolParam(params?.symbol);
+  const { user } = useAuth();
   const { quotesBySymbol } = useRealtime();
-  const { symbolSet, busySymbol, toggleStock } = useWatchlist();
+  const { symbolSet, busySymbols, toggleStock } = useWatchlist();
+  const { summary: portfolioSummary, refresh: refreshPortfolio } =
+    usePortfolio();
 
   const [fetchedStock, setFetchedStock] = useState<MarketQuote | null>(null);
   const [loadingStock, setLoadingStock] = useState<boolean>(true);
   const [notFound, setNotFound] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [usingFallbackQuote, setUsingFallbackQuote] = useState<boolean>(false);
+  const [reloadKey, setReloadKey] = useState<number>(0);
   const [timeframe, setTimeframe] = useState<ChartTimeframe>("1M");
   const [orderSide, setOrderSide] = useState<OrderSide>("BUY");
   const [bookRefreshCount, setBookRefreshCount] = useState<number>(0);
@@ -46,41 +58,64 @@ function StockDetailsContent() {
 
   useEffect(() => {
     let active = true;
+    const requestedSymbol = symbolParam;
 
     async function loadStock() {
+      setFetchedStock(null);
       setLoadingStock(true);
       setNotFound(false);
+      setLoadError(null);
+      setUsingFallbackQuote(false);
       try {
         const res = await apiFetch<StockDetailResponse>(
-          `/api/stocks/${encodeURIComponent(symbolParam)}`
+          `/api/stocks/${encodeURIComponent(requestedSymbol)}`
         );
         if (!active) return;
+        if (res.stock.symbol.toUpperCase() !== requestedSymbol) {
+          throw new Error("Received a quote for a different symbol.");
+        }
         setFetchedStock(res.stock);
-      } catch {
+      } catch (err) {
         if (!active) return;
-        const fallback = FALLBACK_STOCKS.find((s) => s.symbol === symbolParam);
+        setFetchedStock(null);
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+          return;
+        }
+        const message =
+          err instanceof Error ? err.message : "Failed to load stock quote.";
+        const fallback = FALLBACK_STOCKS.find(
+          (s) => s.symbol === requestedSymbol
+        );
         if (fallback) {
           setFetchedStock(toMarketQuote(fallback));
+          setUsingFallbackQuote(true);
+          setLoadError(
+            `Live market service unavailable (${message}). Showing a cached demo quote; prices may be stale.`
+          );
         } else {
-          setFetchedStock(null);
-          setNotFound(true);
+          setLoadError(message);
         }
       } finally {
         if (active) setLoadingStock(false);
       }
     }
 
-    loadStock();
+    void loadStock();
     return () => {
       active = false;
     };
-  }, [symbolParam]);
+  }, [reloadKey, symbolParam]);
 
   const {
     candles,
     loading: loadingHistory,
     isDatabaseHistory,
+    error: historyError,
+    usingFallback: usingFallbackHistory,
   } = useStockHistory(stock ?? undefined, timeframe);
+
+  const retryLoad = () => setReloadKey((key) => key + 1);
 
   if (loadingStock && !stock) {
     return (
@@ -90,7 +125,7 @@ function StockDetailsContent() {
     );
   }
 
-  if (notFound || !stock) {
+  if (notFound) {
     return (
       <div className="mx-auto max-w-xl px-4 py-14 text-center">
         <div className="rounded-xl border border-slate-200 bg-white p-8 shadow-xs">
@@ -111,9 +146,49 @@ function StockDetailsContent() {
     );
   }
 
-  const isPositive = stock.change >= 0;
+  if (!stock || !fetchedStock) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-14 text-center">
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 p-8 text-rose-800"
+        >
+          <h1 className="text-lg font-bold">
+            Could not load &ldquo;{symbolParam}&rdquo;
+          </h1>
+          <p className="mt-1 text-sm">
+            {loadError ?? "The stock quote is currently unavailable."}
+          </p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={retryLoad}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              Retry
+            </button>
+            <Link
+              href="/stocks"
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Browse All Stocks
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const changeDirection = getChangeDirection(stock.change);
+  const isPositive = changeDirection === "up";
+  const isNegative = changeDirection === "down";
+  const changeTone = isPositive
+    ? "text-emerald-600"
+    : isNegative
+    ? "text-rose-600"
+    : "text-slate-500";
   const isWatched = symbolSet.has(stock.symbol);
-  const isWatchBusy = busySymbol === stock.symbol;
+  const isWatchBusy = busySymbols.has(stock.symbol);
   const recentCandles = [...candles].reverse().slice(0, 10);
 
   return (
@@ -131,6 +206,7 @@ function StockDetailsContent() {
           <button
             type="button"
             disabled={isWatchBusy}
+            aria-pressed={isWatched}
             onClick={() => toggleStock(stock.symbol)}
             className={`rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
               isWatched
@@ -153,6 +229,23 @@ function StockDetailsContent() {
           </Link>
         )}
       </div>
+
+      {usingFallbackQuote && loadError && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900"
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={retryLoad}
+            disabled={loadingStock}
+            className="rounded-md border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+          >
+            {loadingStock ? "Retrying..." : "Retry live quote"}
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6 lg:col-span-2">
@@ -177,9 +270,7 @@ function StockDetailsContent() {
                 {formatPKR(stock.price)}
               </div>
               <div
-                className={`text-sm font-semibold ${
-                  isPositive ? "text-emerald-600" : "text-rose-600"
-                }`}
+                className={`text-sm font-semibold ${changeTone}`}
               >
                 {isPositive ? "+" : ""}
                 {stock.change.toFixed(2)} ({isPositive ? "+" : ""}
@@ -204,6 +295,16 @@ function StockDetailsContent() {
             loading={loadingHistory}
             referencePrice={stock.previousClose}
           />
+          {historyError && (
+            <p role="alert" className="text-xs text-rose-600">
+              Price history unavailable: {historyError}
+            </p>
+          )}
+          {usingFallbackHistory && !historyError && (
+            <p role="status" className="text-xs text-amber-700">
+              Live backend unreachable — showing simulated model candles.
+            </p>
+          )}
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div className="rounded-lg bg-slate-50 p-3">
@@ -233,7 +334,7 @@ function StockDetailsContent() {
             <div className="col-span-2 rounded-lg bg-slate-50 p-3 sm:col-span-1">
               <div className="text-[11px] text-slate-500">Volume</div>
               <div className="font-mono text-sm font-semibold">
-                {(stock.volume / 1_000_000).toFixed(2)}M
+                {formatVolume(stock.volume)}
               </div>
             </div>
           </div>
@@ -245,8 +346,9 @@ function StockDetailsContent() {
             stock={stock}
             side={orderSide}
             onSideChange={setOrderSide}
-            availableCash={account?.balance ?? INITIAL_VIRTUAL_CASH_PKR}
+            availableCash={portfolioSummary?.availableBuyingPower}
             onOrderSuccess={() => {
+              refreshPortfolio();
               setBookRefreshCount((c) => c + 1);
             }}
           />
@@ -296,7 +398,7 @@ function StockDetailsContent() {
                           {c.close.toFixed(2)}
                         </td>
                         <td className="px-3 py-2 text-right text-slate-600">
-                          {c.volume.toLocaleString("en-PK")}
+                          {formatVolume(c.volume)}
                         </td>
                       </tr>
                     ))}
@@ -339,7 +441,7 @@ function StockDetailsContent() {
                       <div className="text-right">
                         <dt className="font-sans text-slate-400">Volume</dt>
                         <dd className="mt-0.5 text-slate-600">
-                          {c.volume.toLocaleString("en-PK")}
+                          {formatVolume(c.volume)}
                         </dd>
                       </div>
                     </dl>

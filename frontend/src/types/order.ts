@@ -119,22 +119,3 @@ export interface OrdersListResponse {
     totalPages: number;
   };
 }
-
-export interface OrderBookLevel {
-  price: number;
-  quantity: number;
-  ordersCount: number;
-  userOrdersCount: number;
-  source: "LIMIT_BOOK" | "SIMULATED_DEPTH" | "MIXED";
-}
-
-export interface StockOrderBookResponse {
-  symbol: string;
-  lastPrice: number;
-  spread: number;
-  isSimulated: boolean;
-  openLimitOrderCount: number;
-  bids: OrderBookLevel[];
-  asks: OrderBookLevel[];
-  updatedAt: string;
-}

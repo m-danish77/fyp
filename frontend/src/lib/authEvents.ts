@@ -14,33 +14,57 @@ function isAuthEvent(value: unknown): value is AuthEvent {
   return value === "email-verified" || value === "password-reset";
 }
 
+function openChannel(): BroadcastChannel | null {
+  if (typeof window === "undefined" || !("BroadcastChannel" in window)) {
+    return null;
+  }
+  try {
+    return new BroadcastChannel(CHANNEL_NAME);
+  } catch {
+    return null;
+  }
+}
+
 export function publishAuthEvent(event: AuthEvent) {
   if (typeof window === "undefined") return;
 
-  if ("BroadcastChannel" in window) {
-    const channel = new BroadcastChannel(CHANNEL_NAME);
-    channel.postMessage(event);
-    channel.close();
+  // Use exactly one transport per publish so subscribers receive the event
+  // once. localStorage is the fallback for environments without a working
+  // BroadcastChannel.
+  const channel = openChannel();
+  if (channel) {
+    try {
+      channel.postMessage(event);
+      channel.close();
+      return;
+    } catch {
+      try {
+        channel.close();
+      } catch {
+        // Ignore cleanup failures on a broken channel.
+      }
+    }
   }
 
-  // Also mirror through localStorage for browsers/tabs where
-  // BroadcastChannel is unavailable or isolated.
   try {
     window.localStorage.setItem(STORAGE_KEY, event);
     window.localStorage.removeItem(STORAGE_KEY);
   } catch {
-    // Storage can be unavailable in private mode; BroadcastChannel still works.
+    // Storage can be unavailable in private mode.
   }
 }
 
 export function subscribeToAuthEvents(handler: (event: AuthEvent) => void) {
   if (typeof window === "undefined") return () => {};
 
-  let channel: BroadcastChannel | null = null;
-  if ("BroadcastChannel" in window) {
-    channel = new BroadcastChannel(CHANNEL_NAME);
+  const channel = openChannel();
+  if (channel) {
     channel.onmessage = (message: MessageEvent<unknown>) => {
       if (isAuthEvent(message.data)) handler(message.data);
+    };
+    return () => {
+      channel.onmessage = null;
+      channel.close();
     };
   }
 
@@ -52,7 +76,6 @@ export function subscribeToAuthEvents(handler: (event: AuthEvent) => void) {
   window.addEventListener("storage", onStorage);
 
   return () => {
-    channel?.close();
     window.removeEventListener("storage", onStorage);
   };
 }

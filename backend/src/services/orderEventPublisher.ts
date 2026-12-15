@@ -18,6 +18,10 @@ export async function broadcastLimitMatchEvents(
   timestampIso: string = new Date().toISOString()
 ): Promise<void> {
   const affectedUsers = new Set<string>();
+  const buyingPowerByUser = new Map<
+    string,
+    ReturnType<typeof serializeBuyingPower>
+  >();
 
   const stockSelect = {
     id: true,
@@ -26,6 +30,15 @@ export async function broadcastLimitMatchEvents(
     sector: true,
     currentPrice: true,
   } as const;
+
+  async function getBuyingPower(userId: string) {
+    const cached = buyingPowerByUser.get(userId);
+    if (cached) return cached;
+    const bp = await computeBuyingPower(prisma, userId);
+    const serialized = serializeBuyingPower(bp);
+    buyingPowerByUser.set(userId, serialized);
+    return serialized;
+  }
 
   for (const trade of matchResult.trades) {
     const orderRow = await prisma.order.findUnique({
@@ -40,6 +53,7 @@ export async function broadcastLimitMatchEvents(
       userId: orderRow.userId,
       order: formatOrderDto(orderRow),
       trade,
+      buyingPower: await getBuyingPower(orderRow.userId),
       timestamp: timestampIso,
     });
   }
@@ -52,13 +66,12 @@ export async function broadcastLimitMatchEvents(
     if (!orderRow) continue;
 
     affectedUsers.add(orderRow.userId);
-    const bp = await computeBuyingPower(prisma, orderRow.userId);
     realtimeBus.emitUserOrderUpdate({
       type: "order:updated",
       userId: orderRow.userId,
       order: formatOrderDto(orderRow),
       trade: null,
-      buyingPower: serializeBuyingPower(bp),
+      buyingPower: await getBuyingPower(orderRow.userId),
       timestamp: timestampIso,
     });
   }

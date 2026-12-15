@@ -13,10 +13,7 @@ function buildRedisClient(name: string): Redis {
     lazyConnect: true,
     maxRetriesPerRequest: 1,
     enableReadyCheck: true,
-    retryStrategy: (times) => {
-      if (times > 5) return null;
-      return Math.min(times * 500, 3000);
-    },
+    retryStrategy: (times) => Math.min(times * 500, 5000),
   });
 
   client.on("error", (err) => {

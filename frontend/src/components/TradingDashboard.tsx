@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { OrderBookPanel } from "@/components/OrderBookPanel";
 import { OrderTicketPanel } from "@/components/OrderTicketPanel";
 import { PriceChart } from "@/components/PriceChart";
@@ -17,6 +17,7 @@ import { usePortfolio } from "@/hooks/usePortfolio";
 import { useStockHistory } from "@/hooks/useStockHistory";
 import { toMarketQuote, useStocks } from "@/hooks/useStocks";
 import { useWatchlist } from "@/hooks/useWatchlist";
+import { formatVolume, getChangeDirection } from "@/lib/format";
 import { ChartTimeframe, OrderSide } from "@/types/market";
 
 export function TradingDashboard() {
@@ -24,19 +25,39 @@ export function TradingDashboard() {
   const { stocks } = useStocks();
   const {
     symbolSet,
-    busySymbol,
+    busySymbols,
+    error: watchlistError,
     toggleStock,
   } = useWatchlist();
-  const { summary: portfolioSummary, refresh: refreshPortfolio } =
-    usePortfolio();
+  const {
+    summary: portfolioSummary,
+    loading: portfolioLoading,
+    error: portfolioError,
+    refresh: refreshPortfolio,
+  } = usePortfolio();
 
   const [selectedSymbol, setSelectedSymbol] = useState<string>("OGDC");
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [filterMode, setFilterMode] = useState<"all" | "watchlist">("all");
+  const [filterSelection, setFilterSelection] = useState<{
+    sessionKey: string | null;
+    mode: "all" | "watchlist";
+  }>({ sessionKey: null, mode: "all" });
   const [timeframe, setTimeframe] = useState<ChartTimeframe>("1D");
   const [orderSide, setOrderSide] = useState<OrderSide>("BUY");
   const [bookRefreshCount, setBookRefreshCount] = useState<number>(0);
   const [marketsOpen, setMarketsOpen] = useState(false);
+  const mobileMarketsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeMarketsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const filterSessionKey = user ? user.id : null;
+  const filterModeForUser =
+    filterSessionKey !== null &&
+    filterSelection.sessionKey === filterSessionKey
+      ? filterSelection.mode
+      : "all";
+  const setFilterModeForUser = (mode: "all" | "watchlist") => {
+    if (filterSessionKey === null) return;
+    setFilterSelection({ sessionKey: filterSessionKey, mode });
+  };
 
   const selectedStock =
     stocks.find((s) => s.symbol === selectedSymbol) ??
@@ -53,28 +74,58 @@ export function TradingDashboard() {
     selectedStock.previousClose > 0
       ? (priceDiff / selectedStock.previousClose) * 100
       : 0;
-  const isPositive = priceDiff >= 0;
+  const priceDirection = getChangeDirection(priceDiff);
   const availableCash =
     portfolioSummary?.cashBalance ?? account?.balance ?? INITIAL_VIRTUAL_CASH_PKR;
+  const availableBuyingPower =
+    portfolioSummary?.availableBuyingPower ??
+    availableCash;
   const totalInvested = portfolioSummary?.totalInvested ?? 0;
   const totalHoldingsValue = portfolioSummary?.totalHoldingsValue ?? 0;
   const totalUnrealizedPnl = portfolioSummary?.totalUnrealizedPnl ?? 0;
   const totalUnrealizedPnlPercent =
     portfolioSummary?.totalUnrealizedPnlPercent ?? 0;
-  const pnlPositive = totalUnrealizedPnl >= 0;
+  const pnlDirection = getChangeDirection(totalUnrealizedPnl);
   const isSelectedWatched = symbolSet.has(selectedStock.symbol);
 
   useEffect(() => {
     if (!marketsOpen) return;
+
+    const triggerElement = mobileMarketsTriggerRef.current;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setMarketsOpen(false);
     };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     window.addEventListener("keydown", handleKeyDown);
+
+    // Tailwind `lg` breakpoint: when the persistent desktop sidebar appears,
+    // the mobile drawer should close so focus cannot remain in a hidden overlay.
+    const desktopQuery = window.matchMedia("(min-width: 1024px)");
+    const handleDesktopChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setMarketsOpen(false);
+    };
+    desktopQuery.addEventListener("change", handleDesktopChange);
+
+    const focusFrame = window.requestAnimationFrame(() => {
+      closeMarketsButtonRef.current?.focus();
+    });
+
     return () => {
+      window.cancelAnimationFrame(focusFrame);
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", handleKeyDown);
+      desktopQuery.removeEventListener("change", handleDesktopChange);
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus();
+      } else {
+        triggerElement?.focus();
+      }
     };
   }, [marketsOpen]);
 
@@ -97,10 +148,10 @@ export function TradingDashboard() {
       onQuickOrder={handleQuickOrder}
       isAuthenticated={Boolean(user)}
       watchlistSymbols={symbolSet}
-      filterMode={filterMode}
-      onFilterModeChange={setFilterMode}
+      filterMode={filterModeForUser}
+      onFilterModeChange={setFilterModeForUser}
       onToggleWatchlist={toggleStock}
-      busyWatchlistSymbol={busySymbol}
+      busySymbols={busySymbols}
       listClassName={
         marketsOpen
           ? "flex-1"
@@ -118,10 +169,13 @@ export function TradingDashboard() {
       <main className="min-w-0 flex-1 space-y-5 p-3 sm:p-4 md:space-y-6 md:p-6">
         {/* Mobile market picker: the full sidebar becomes a drawer below lg. */}
         <button
+          ref={mobileMarketsTriggerRef}
           type="button"
           onClick={() => setMarketsOpen(true)}
           className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-left shadow-xs transition-colors hover:border-blue-300 lg:hidden"
           aria-haspopup="dialog"
+          aria-expanded={marketsOpen}
+          aria-controls="market-watchlist-drawer"
         >
           <div className="min-w-0">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -136,11 +190,15 @@ export function TradingDashboard() {
               </span>
               <span
                 className={`font-mono text-xs font-semibold ${
-                  isPositive ? "text-emerald-600" : "text-rose-600"
+                  priceDirection === "up"
+                    ? "text-emerald-600"
+                    : priceDirection === "down"
+                    ? "text-rose-600"
+                    : "text-slate-500"
                 }`}
               >
-                {isPositive ? "+" : ""}
-                {pricePct.toFixed(2)}%
+                {priceDirection === "up" ? "+" : priceDirection === "down" ? "-" : ""}
+                {Math.abs(pricePct).toFixed(2)}%
               </span>
             </div>
           </div>
@@ -172,18 +230,49 @@ export function TradingDashboard() {
           </div>
         )}
 
+        {watchlistError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800"
+          >
+            Watchlist: {watchlistError}
+          </div>
+        )}
+        {portfolioError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700"
+          >
+            <span>Portfolio: {portfolioError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                void refreshPortfolio();
+              }}
+              disabled={portfolioLoading}
+              className="rounded-md border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         {/* Top portfolio KPI cards */}
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
             <div className="text-xs font-medium text-slate-500">
-              Available Virtual Cash
+              Available Buying Power
             </div>
             <div className="mt-1 whitespace-nowrap font-mono text-lg font-bold text-slate-900 2xl:text-xl">
-              {formatPKR(availableCash)}
+              {formatPKR(availableBuyingPower)}
             </div>
             <div className="mt-1 flex items-center justify-between text-xs text-slate-400">
               <span>
-                {user ? "Synced with PostgreSQL account" : "Demo preview balance"}
+                {user
+                  ? portfolioLoading
+                    ? "Syncing with PostgreSQL account..."
+                    : `Cash: ${formatPKR(availableCash)}`
+                  : "Demo preview balance"}
               </span>
               {user && (
                 <Link
@@ -206,9 +295,11 @@ export function TradingDashboard() {
             <div className="mt-1 flex items-center justify-between text-xs text-slate-400">
               <span>
                 {user
-                  ? `${portfolioSummary?.holdingsCount ?? 0} holdings · ${(
-                      portfolioSummary?.totalSharesHeld ?? 0
-                    ).toLocaleString("en-PK")} sh`
+                  ? portfolioLoading && !portfolioSummary
+                    ? "Loading holdings..."
+                    : `${portfolioSummary?.holdingsCount ?? 0} holdings · ${(
+                        portfolioSummary?.totalSharesHeld ?? 0
+                      ).toLocaleString("en-PK")} sh`
                   : "Sign in to track holdings"}
               </span>
               {user && (
@@ -244,7 +335,11 @@ export function TradingDashboard() {
             </div>
             <div
               className={`mt-1 whitespace-nowrap font-mono text-lg font-bold 2xl:text-xl ${
-                pnlPositive ? "text-emerald-600" : "text-rose-600"
+                pnlDirection === "up"
+                  ? "text-emerald-600"
+                  : pnlDirection === "down"
+                  ? "text-rose-600"
+                  : "text-slate-500"
               }`}
             >
               {totalUnrealizedPnl > 0
@@ -255,8 +350,8 @@ export function TradingDashboard() {
               {formatPKR(Math.abs(totalUnrealizedPnl))}
             </div>
             <div className="mt-1 text-xs text-slate-400">
-              {pnlPositive ? "+" : ""}
-              {totalUnrealizedPnlPercent.toFixed(2)}% overall
+              {pnlDirection === "up" ? "+" : pnlDirection === "down" ? "-" : ""}
+              {Math.abs(totalUnrealizedPnlPercent).toFixed(2)}% overall
               {user && portfolioSummary && portfolioSummary.totalRealizedPnl !== 0
                 ? ` · Realized: ${
                     portfolioSummary.totalRealizedPnl > 0 ? "+" : "-"
@@ -284,15 +379,22 @@ export function TradingDashboard() {
                   {user && (
                     <button
                       type="button"
-                      disabled={busySymbol === selectedStock.symbol}
-                      onClick={() => toggleStock(selectedStock.symbol)}
-                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                      disabled={busySymbols.has(selectedStock.symbol)}
+                      aria-pressed={isSelectedWatched}
+                      onClick={() => {
+                        void toggleStock(selectedStock.symbol);
+                      }}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors disabled:opacity-60 ${
                         isSelectedWatched
                           ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
                           : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                       }`}
                     >
-                      {isSelectedWatched ? "★ Watching" : "☆ Watch"}
+                      {busySymbols.has(selectedStock.symbol)
+                        ? "..."
+                        : isSelectedWatched
+                        ? "★ Watching"
+                        : "☆ Watch"}
                     </button>
                   )}
                 </div>
@@ -314,12 +416,17 @@ export function TradingDashboard() {
                   </div>
                   <div
                     className={`text-sm font-semibold ${
-                      isPositive ? "text-emerald-600" : "text-rose-600"
+                      priceDirection === "up"
+                        ? "text-emerald-600"
+                        : priceDirection === "down"
+                        ? "text-rose-600"
+                        : "text-slate-500"
                     }`}
                   >
-                    {isPositive ? "+" : ""}
-                    {priceDiff.toFixed(2)} ({isPositive ? "+" : ""}
-                    {pricePct.toFixed(2)}%)
+                    {priceDirection === "up" ? "+" : priceDirection === "down" ? "-" : ""}
+                    {Math.abs(priceDiff).toFixed(2)} (
+                    {priceDirection === "up" ? "+" : priceDirection === "down" ? "-" : ""}
+                    {Math.abs(pricePct).toFixed(2)}%)
                   </div>
                 </div>
               </div>
@@ -373,7 +480,7 @@ export function TradingDashboard() {
               <div className="col-span-2 rounded-lg bg-slate-50 p-2.5 sm:col-span-1">
                 <div className="text-[11px] text-slate-500">Volume</div>
                 <div className="font-mono text-sm font-semibold text-slate-900">
-                  {(selectedStock.volume / 1_000_000).toFixed(2)}M
+                  {formatVolume(selectedStock.volume)}
                 </div>
               </div>
             </div>
@@ -385,9 +492,9 @@ export function TradingDashboard() {
               stock={selectedStock}
               side={orderSide}
               onSideChange={setOrderSide}
-              availableCash={availableCash}
+              availableCash={availableBuyingPower}
               onOrderSuccess={() => {
-                refreshPortfolio();
+                void refreshPortfolio();
                 setBookRefreshCount((c) => c + 1);
               }}
             />
@@ -402,6 +509,7 @@ export function TradingDashboard() {
 
       {marketsOpen && (
         <div
+          id="market-watchlist-drawer"
           className="fixed inset-0 z-40 lg:hidden"
           role="dialog"
           aria-modal="true"
@@ -419,6 +527,7 @@ export function TradingDashboard() {
                 Markets
               </span>
               <button
+                ref={closeMarketsButtonRef}
                 type="button"
                 onClick={() => setMarketsOpen(false)}
                 aria-label="Close market list"

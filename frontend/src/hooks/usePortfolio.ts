@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
 import { apiFetch } from "@/lib/api";
@@ -10,39 +10,60 @@ import {
   PortfolioSummaryResponse,
 } from "@/types/portfolio";
 
+interface PortfolioData {
+  sessionKey: string;
+  summary: PortfolioSummary;
+  holdings: PortfolioHolding[];
+  fetchedAtMs: number;
+}
+
+interface PortfolioError {
+  sessionKey: string;
+  message: string;
+}
+
 export function usePortfolio() {
   const { user, token } = useAuth();
   const { quotesBySymbol, lastPortfolioEvent } = useRealtime();
-  const [summary, setSummary] = useState<PortfolioSummary | null>(null);
-  const [holdings, setHoldings] = useState<PortfolioHolding[]>([]);
-  const [fetchedAtMs, setFetchedAtMs] = useState<number>(0);
+  const sessionKey = user && token ? `${user.id}:${token}` : null;
+  const [data, setData] = useState<PortfolioData | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<PortfolioError | null>(null);
+  const requestIdRef = useRef(0);
 
   const refresh = useCallback(async () => {
-    if (!token) return;
+    if (!token || !sessionKey) return;
 
+    const requestId = ++requestIdRef.current;
+    const isCurrent = () => requestId === requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
-      const data = await apiFetch<PortfolioSummaryResponse>(
+      const res = await apiFetch<PortfolioSummaryResponse>(
         "/api/portfolio/summary",
         { token }
       );
-      setSummary(data.summary);
-      setHoldings(data.holdings);
-      setFetchedAtMs(Date.now());
+      if (!isCurrent()) return;
+      setData({
+        sessionKey,
+        summary: res.summary,
+        holdings: res.holdings,
+        fetchedAtMs: Date.now(),
+      });
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load portfolio."
-      );
+      if (!isCurrent()) return;
+      setError({
+        sessionKey,
+        message:
+          err instanceof Error ? err.message : "Failed to load portfolio.",
+      });
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [token]);
+  }, [sessionKey, token]);
 
   useEffect(() => {
-    if (!user || !token) return;
+    if (!sessionKey) return;
     let active = true;
 
     Promise.resolve().then(async () => {
@@ -52,24 +73,38 @@ export function usePortfolio() {
 
     return () => {
       active = false;
+      // Invalidate any in-flight request from the previous session or deps.
+      requestIdRef.current += 1;
     };
-  }, [refresh, token, user]);
+  }, [refresh, sessionKey]);
+
+  const currentData = data?.sessionKey === sessionKey ? data : null;
+  const currentError =
+    error?.sessionKey === sessionKey ? error.message : null;
 
   const baseData = useMemo(() => {
-    if (!user || !token) {
+    if (!sessionKey) {
       return { summary: null, holdings: [] as PortfolioHolding[] };
     }
+    const fetchedAtMs = currentData?.fetchedAtMs ?? 0;
     if (lastPortfolioEvent) {
-      const eventMs = Date.parse(lastPortfolioEvent.timestamp);
-      if (!Number.isNaN(eventMs) && eventMs >= fetchedAtMs) {
+      // Compare client receive times so server/client clock skew cannot make a
+      // fresh realtime snapshot appear older than an HTTP fetch.
+      const eventMs =
+        lastPortfolioEvent.receivedAtMs ??
+        Date.parse(lastPortfolioEvent.timestamp);
+      if (Number.isFinite(eventMs) && eventMs >= fetchedAtMs) {
         return {
           summary: lastPortfolioEvent.summary,
           holdings: lastPortfolioEvent.holdings,
         };
       }
     }
-    return { summary, holdings };
-  }, [fetchedAtMs, holdings, lastPortfolioEvent, summary, token, user]);
+    return {
+      summary: currentData?.summary ?? null,
+      holdings: currentData?.holdings ?? [],
+    };
+  }, [currentData, lastPortfolioEvent, sessionKey]);
 
   const livePortfolio = useMemo(() => {
     const baseSummary = baseData.summary;
@@ -164,8 +199,10 @@ export function usePortfolio() {
   return {
     summary: livePortfolio.summary,
     holdings: livePortfolio.holdings,
-    loading: user && token ? loading : false,
-    error: user && token ? error : null,
+    loading: sessionKey
+      ? loading || (!currentData && !currentError)
+      : false,
+    error: sessionKey ? currentError : null,
     refresh,
   };
 }

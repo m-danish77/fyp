@@ -43,6 +43,7 @@ export const GOOGLE_SIGN_IN_SCRIPT_ERROR =
 
 const GIS_SCRIPT_SRC = "https://accounts.google.com/gsi/client";
 const GIS_SCRIPT_SELECTOR = 'script[data-google-gsi="true"]';
+const GOOGLE_SCRIPT_TIMEOUT_MS = 15_000;
 
 /** Shared across mounts so the Google script is requested only once. */
 let scriptPromise: Promise<void> | null = null;
@@ -67,37 +68,55 @@ export function loadGoogleIdentityScript(): Promise<void> {
   }
 
   scriptPromise = new Promise<void>((resolve, reject) => {
-    const fail = (element: HTMLScriptElement) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const fail = (element: HTMLScriptElement | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       // Remove the failed tag so a later retry can create a fresh one.
-      element.remove();
+      element?.remove();
       scriptPromise = null;
       reject(new Error(GOOGLE_SIGN_IN_SCRIPT_ERROR));
     };
 
     const succeed = (element: HTMLScriptElement) => {
+      if (settled) return;
       if (!window.google?.accounts?.id) {
         fail(element);
         return;
       }
+      settled = true;
+      cleanup();
       element.dataset.loaded = "true";
       resolve();
     };
 
+    timer = setTimeout(() => {
+      const current =
+        document.querySelector<HTMLScriptElement>(GIS_SCRIPT_SELECTOR);
+      fail(current);
+    }, GOOGLE_SCRIPT_TIMEOUT_MS);
+
+    // Drop any stale/untracked tag that is present without a usable API. This
+    // avoids attaching listeners to a script whose load/error already fired.
     const existing = document.querySelector<HTMLScriptElement>(
       GIS_SCRIPT_SELECTOR
     );
-
     if (existing) {
-      if (existing.dataset.loaded === "true" && window.google?.accounts?.id) {
-        resolve();
+      if (window.google?.accounts?.id) {
+        succeed(existing);
         return;
       }
-
-      existing.addEventListener("load", () => succeed(existing), {
-        once: true,
-      });
-      existing.addEventListener("error", () => fail(existing), { once: true });
-      return;
+      existing.remove();
     }
 
     const script = document.createElement("script");

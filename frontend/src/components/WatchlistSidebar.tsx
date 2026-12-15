@@ -1,5 +1,6 @@
 "use client";
 
+import { getChangeDirection } from "@/lib/format";
 import { OrderSide, StockPreview } from "@/types/market";
 
 interface WatchlistSidebarProps {
@@ -14,10 +15,16 @@ interface WatchlistSidebarProps {
   filterMode?: "all" | "watchlist";
   onFilterModeChange?: (mode: "all" | "watchlist") => void;
   onToggleWatchlist?: (symbol: string) => void;
-  busyWatchlistSymbol?: string | null;
+  busySymbols?: Set<string>;
   /** Lets the mobile drawer use the full viewport height for the list. */
   listClassName?: string;
 }
+
+const DIRECTION_TEXT_CLASS = {
+  up: "text-emerald-600",
+  down: "text-rose-600",
+  flat: "text-slate-500",
+} as const;
 
 export function WatchlistSidebar({
   stocks,
@@ -31,7 +38,7 @@ export function WatchlistSidebar({
   filterMode = "all",
   onFilterModeChange,
   onToggleWatchlist,
-  busyWatchlistSymbol = null,
+  busySymbols,
   listClassName = "max-h-72 lg:max-h-[calc(100vh-11rem)]",
 }: WatchlistSidebarProps) {
   const baseStocks =
@@ -64,9 +71,14 @@ export function WatchlistSidebar({
         </div>
 
         {isAuthenticated && onFilterModeChange && (
-          <div className="grid grid-cols-2 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs">
+          <div
+            role="group"
+            aria-label="Filter market list"
+            className="grid grid-cols-2 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs"
+          >
             <button
               type="button"
+              aria-pressed={filterMode === "all"}
               onClick={() => onFilterModeChange("all")}
               className={`rounded py-1 font-medium transition-colors ${
                 filterMode === "all"
@@ -78,6 +90,7 @@ export function WatchlistSidebar({
             </button>
             <button
               type="button"
+              aria-pressed={filterMode === "watchlist"}
               onClick={() => onFilterModeChange("watchlist")}
               className={`rounded py-1 font-medium transition-colors ${
                 filterMode === "watchlist"
@@ -114,107 +127,105 @@ export function WatchlistSidebar({
             const diff = stock.price - stock.previousClose;
             const pct =
               stock.previousClose > 0 ? (diff / stock.previousClose) * 100 : 0;
-            const isUp = diff >= 0;
+            const direction = getChangeDirection(diff);
             const isSelected = stock.symbol === selectedSymbol;
             const isWatched = watchlistSymbols?.has(stock.symbol) ?? false;
-            const isWatchBusy = busyWatchlistSymbol === stock.symbol;
+            const isWatchBusy = busySymbols?.has(stock.symbol) ?? false;
 
             return (
               <div
                 key={stock.symbol}
-                onClick={() => onSelectStock(stock.symbol)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onSelectStock(stock.symbol);
-                  }
-                }}
-                className={`group flex cursor-pointer items-center justify-between px-3 py-2.5 transition-colors ${
+                className={`group flex items-center gap-2 px-3 py-2.5 transition-colors ${
                   isSelected
                     ? "border-l-2 border-l-blue-600 bg-blue-50/80"
                     : "hover:bg-slate-50"
                 }`}
               >
-                <div className="min-w-0 pr-2">
-                  <div className="flex items-center gap-1.5">
-                    {isAuthenticated && onToggleWatchlist && (
-                      <button
-                        type="button"
-                        disabled={isWatchBusy}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleWatchlist(stock.symbol);
-                        }}
-                        title={
-                          isWatched
-                            ? `Remove ${stock.symbol} from watchlist`
-                            : `Add ${stock.symbol} to watchlist`
-                        }
-                        className={`text-xs leading-none ${
-                          isWatched
-                            ? "text-amber-500 hover:text-amber-600"
-                            : "text-slate-300 hover:text-amber-500"
-                        }`}
-                      >
-                        {isWatched ? "★" : "☆"}
-                      </button>
-                    )}
-                    <span
-                      className={`text-sm font-semibold ${
-                        isUp ? "text-emerald-700" : "text-rose-700"
-                      }`}
-                    >
-                      {stock.symbol}
-                    </span>
-                    <span className="rounded bg-slate-100 px-1 py-0.5 text-[10px] text-slate-500">
-                      PSX
-                    </span>
-                  </div>
-                  <p className="truncate text-xs text-slate-500">{stock.name}</p>
-                </div>
+                {isAuthenticated && onToggleWatchlist && (
+                  <button
+                    type="button"
+                    disabled={isWatchBusy}
+                    aria-pressed={isWatched}
+                    aria-label={
+                      isWatched
+                        ? `Remove ${stock.symbol} from watchlist`
+                        : `Add ${stock.symbol} to watchlist`
+                    }
+                    title={
+                      isWatched
+                        ? `Remove ${stock.symbol} from watchlist`
+                        : `Add ${stock.symbol} to watchlist`
+                    }
+                    onClick={() => {
+                      void onToggleWatchlist(stock.symbol);
+                    }}
+                    className={`shrink-0 text-xs leading-none disabled:opacity-50 ${
+                      isWatched
+                        ? "text-amber-500 hover:text-amber-600"
+                        : "text-slate-300 hover:text-amber-500"
+                    }`}
+                  >
+                    {isWatchBusy ? "…" : isWatched ? "★" : "☆"}
+                  </button>
+                )}
 
-                <div className="flex items-center gap-2">
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onQuickOrder(stock.symbol, "BUY");
-                      }}
-                      className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-blue-700"
-                      title={`Buy ${stock.symbol}`}
-                    >
-                      B
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onQuickOrder(stock.symbol, "SELL");
-                      }}
-                      className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700"
-                      title={`Sell ${stock.symbol}`}
-                    >
-                      S
-                    </button>
-                  </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectStock(stock.symbol)}
+                  aria-current={isSelected ? "true" : undefined}
+                  aria-label={`View ${stock.symbol} details`}
+                  className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-sm font-semibold text-slate-900">
+                        {stock.symbol}
+                      </span>
+                      <span className="rounded bg-slate-100 px-1 py-0.5 text-[10px] text-slate-500">
+                        PSX
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block truncate text-xs text-slate-500">
+                      {stock.name}
+                    </span>
+                  </span>
 
-                  <div className="text-right font-mono tabular-nums">
-                    <div className="text-sm font-semibold text-slate-900">
+                  <span className="shrink-0 text-right font-mono tabular-nums">
+                    <span className="block text-sm font-semibold text-slate-900">
                       {stock.price.toFixed(2)}
-                    </div>
-                    <div
-                      className={`text-[11px] font-medium ${
-                        isUp ? "text-emerald-600" : "text-rose-600"
+                    </span>
+                    <span
+                      className={`block text-[11px] font-medium ${
+                        DIRECTION_TEXT_CLASS[direction]
                       }`}
                     >
-                      {isUp ? "+" : ""}
-                      {diff.toFixed(2)} ({isUp ? "+" : ""}
-                      {pct.toFixed(2)}%)
-                    </div>
-                  </div>
+                      {direction === "up" ? "+" : direction === "down" ? "-" : ""}
+                      {Math.abs(diff).toFixed(2)} (
+                      {direction === "up" ? "+" : direction === "down" ? "-" : ""}
+                      {Math.abs(pct).toFixed(2)}%)
+                    </span>
+                  </span>
+                </button>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onQuickOrder(stock.symbol, "BUY")}
+                    className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-blue-700"
+                    aria-label={`Buy ${stock.symbol}`}
+                    title={`Buy ${stock.symbol}`}
+                  >
+                    B
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onQuickOrder(stock.symbol, "SELL")}
+                    className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700"
+                    aria-label={`Sell ${stock.symbol}`}
+                    title={`Sell ${stock.symbol}`}
+                  >
+                    S
+                  </button>
                 </div>
               </div>
             );

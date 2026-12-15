@@ -4,7 +4,7 @@ import { OrderSide, OrderType, Prisma, Stock, UserRole } from "@prisma/client";
 import { formatStockQuote, HISTORY_RANGE_CONFIG } from "../src/services/marketData";
 import { buildSyntheticHistory } from "../src/services/marketData";
 import type { HistoryRange, MarketQuote } from "../src/services/marketData";
-import { buildSimulatedIndices } from "../src/services/marketSimulator";
+import { buildSimulatedIndices } from "../src/services/marketData/indices";
 import { isOrderImmediatelyExecutable } from "../src/services/tradingEngine";
 import { createRateLimiter } from "../src/middleware/rateLimit";
 import { asyncHandler } from "../src/utils/asyncHandler";

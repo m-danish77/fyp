@@ -1,7 +1,7 @@
 import { PriceTimeframe, Prisma, Stock } from "@prisma/client";
-import { SAMPLE_INDICES } from "../../data/sampleStocks";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../utils/errors";
+import { buildSimulatedIndices } from "./indices";
 import {
   getCachedAllQuotes,
   getCachedMarketOverview,
@@ -206,7 +206,7 @@ export class PostgresSimulatedMarketDataProvider implements MarketDataProvider {
       isSimulated: true,
       marketStatus:
         setting?.isMarketOpen === false ? "SIMULATED_CLOSED" : "SIMULATED_OPEN",
-      indices: SAMPLE_INDICES,
+      indices: buildSimulatedIndices(stocks),
       stocks,
     };
 

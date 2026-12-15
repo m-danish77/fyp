@@ -14,19 +14,34 @@ const SHOW_DELAY_MS = 900;
  * session is being revalidated against a slow or sleeping backend.
  */
 export function SessionRestoreIndicator() {
-  const { user, isSessionRestoring, sessionRestoreAttempt } = useAuth();
-  const [visible, setVisible] = useState(false);
+  const { token, isSessionRestoring, sessionRestoreAttempt } = useAuth();
+  const [visibleKey, setVisibleKey] = useState<string | null>(null);
+
+  // Include the token so a different restored session still waits out the
+  // full delay instead of inheriting an earlier visible state.
+  const sessionKey = isSessionRestoring
+    ? `restore:${token ?? "pending"}`
+    : null;
 
   useEffect(() => {
-    if (!isSessionRestoring) return;
+    if (sessionKey === null) {
+      const resetTimer = window.setTimeout(() => setVisibleKey(null), 0);
+      return () => window.clearTimeout(resetTimer);
+    }
 
-    const timer = window.setTimeout(() => setVisible(true), SHOW_DELAY_MS);
+    const timer = window.setTimeout(
+      () => setVisibleKey(sessionKey),
+      SHOW_DELAY_MS
+    );
     return () => window.clearTimeout(timer);
-  }, [isSessionRestoring]);
+  }, [sessionKey]);
 
-  // Visitors without a saved session never see this. This is strictly a
-  // "your session is being restored" indicator for signed-in users.
-  if (!user || !isSessionRestoring || !visible) {
+  const visible = sessionKey !== null && visibleKey === sessionKey;
+
+  // Visitors without a saved session never see this. isSessionRestoring is
+  // only true while a saved token is being validated, even if no cached
+  // profile is available yet.
+  if (!visible) {
     return null;
   }
 
@@ -38,6 +53,7 @@ export function SessionRestoreIndicator() {
       <div
         role="status"
         aria-live="polite"
+        aria-atomic="true"
         className="flex w-full max-w-sm items-start gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-lg shadow-slate-900/10"
       >
         <span

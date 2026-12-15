@@ -65,14 +65,15 @@ const createStockSchema = z.object({
     .regex(/^[A-Za-z0-9.-]+$/, "Symbol may only contain letters, digits, . or -"),
   name: z.string().trim().min(2, "Company name is required").max(120),
   sector: z.string().trim().min(2, "Sector is required").max(80),
+  // Prices are stored to 2 decimal places, so 0.01 is the smallest valid price.
   currentPrice: z.coerce
     .number()
-    .positive("Current price must be greater than zero")
+    .min(0.01, "Current price must be at least Rs. 0.01")
     .max(1_000_000),
-  previousClose: z.coerce.number().positive().max(1_000_000).optional(),
-  openPrice: z.coerce.number().positive().max(1_000_000).optional(),
-  highPrice: z.coerce.number().positive().max(1_000_000).optional(),
-  lowPrice: z.coerce.number().positive().max(1_000_000).optional(),
+  previousClose: z.coerce.number().min(0.01).max(1_000_000).optional(),
+  openPrice: z.coerce.number().min(0.01).max(1_000_000).optional(),
+  highPrice: z.coerce.number().min(0.01).max(1_000_000).optional(),
+  lowPrice: z.coerce.number().min(0.01).max(1_000_000).optional(),
   volume: z.coerce.number().int().min(0).optional(),
   isActive: z.boolean().optional(),
 });
@@ -81,8 +82,8 @@ const updateStockSchema = z
   .object({
     name: z.string().trim().min(2).max(120).optional(),
     sector: z.string().trim().min(2).max(80).optional(),
-    currentPrice: z.coerce.number().positive().max(1_000_000).optional(),
-    previousClose: z.coerce.number().positive().max(1_000_000).optional(),
+    currentPrice: z.coerce.number().min(0.01).max(1_000_000).optional(),
+    previousClose: z.coerce.number().min(0.01).max(1_000_000).optional(),
     isActive: z.boolean().optional(),
   })
   .refine(

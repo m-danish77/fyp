@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRealtime } from "@/context/RealtimeContext";
 import { apiFetch } from "@/lib/api";
 import { StockOrderBookResponse } from "@/types/order";
@@ -11,6 +11,10 @@ interface OrderBookPanelProps {
   refreshTrigger?: number;
 }
 
+// Market ticks arrive every couple of seconds; coalesce book refreshes so we
+// never fire overlapping requests or refetch on every realtime event burst.
+const MIN_REFRESH_INTERVAL_MS = 1000;
+
 export function OrderBookPanel({
   symbol,
   currentPrice,
@@ -19,31 +23,111 @@ export function OrderBookPanel({
   const { lastTickAt, lastOrderEvent } = useRealtime();
   const [book, setBook] = useState<StockOrderBookResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const fetchBook = useCallback(async () => {
-    if (!symbol) return;
+  const requestIdRef = useRef(0);
+  const lastFetchAtRef = useRef(0);
+  const timerRef = useRef<number | null>(null);
+  const lastTriggerRef = useRef({ symbol, refreshTrigger });
+
+  const fetchNow = useCallback(async (targetSymbol: string) => {
+    if (!targetSymbol) return;
+    const requestId = ++requestIdRef.current;
+    lastFetchAtRef.current = Date.now();
     try {
       const data = await apiFetch<StockOrderBookResponse>(
-        `/api/stocks/${encodeURIComponent(symbol)}/order-book`
+        `/api/stocks/${encodeURIComponent(targetSymbol)}/order-book`
       );
+      if (requestId !== requestIdRef.current) return;
+      if (
+        typeof data.symbol === "string" &&
+        data.symbol.toUpperCase() !== targetSymbol.toUpperCase()
+      ) {
+        return;
+      }
       setBook(data);
-    } catch {
-      // Keep prior snapshot on transient error.
+      setError(null);
+    } catch (err) {
+      if (requestId !== requestIdRef.current) return;
+      // Keep the prior snapshot on transient errors, but make the failure visible.
+      setError(
+        err instanceof Error ? err.message : "Failed to refresh order book."
+      );
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
-  }, [symbol]);
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    Promise.resolve().then(async () => {
-      if (!active) return;
-      await fetchBook();
-    });
-    return () => {
-      active = false;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+
+    const previous = lastTriggerRef.current;
+    const symbolChanged = previous.symbol !== symbol;
+    const explicitRefresh =
+      symbolChanged || previous.refreshTrigger !== refreshTrigger;
+    lastTriggerRef.current = { symbol, refreshTrigger };
+
+    if (!symbol) {
+      requestIdRef.current += 1;
+      Promise.resolve().then(() => {
+        setBook(null);
+        setLoading(false);
+        setError(null);
+      });
+      return;
+    }
+
+    if (symbolChanged) {
+      // Invalidate any in-flight request for the previous symbol before reset.
+      requestIdRef.current += 1;
+      lastFetchAtRef.current = 0;
+      Promise.resolve().then(() => {
+        setBook(null);
+        setLoading(true);
+        setError(null);
+      });
+    }
+
+    const scheduleFetch = () => {
+      timerRef.current = null;
+      void fetchNow(symbol);
     };
-  }, [fetchBook, lastTickAt, lastOrderEvent, refreshTrigger]);
+
+    const elapsed = Date.now() - lastFetchAtRef.current;
+    if (
+      explicitRefresh ||
+      lastFetchAtRef.current === 0 ||
+      elapsed >= MIN_REFRESH_INTERVAL_MS
+    ) {
+      scheduleFetch();
+    } else {
+      timerRef.current = window.setTimeout(
+        scheduleFetch,
+        MIN_REFRESH_INTERVAL_MS - elapsed
+      );
+    }
+
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [fetchNow, lastOrderEvent, lastTickAt, refreshTrigger, symbol]);
+
+  useEffect(
+    () => () => {
+      requestIdRef.current += 1;
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    },
+    []
+  );
 
   const bids = book?.bids ?? [];
   const asks = book?.asks ?? [];
@@ -54,7 +138,10 @@ export function OrderBookPanel({
   );
 
   return (
-    <div className="@container rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+    <div
+      className="@container rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+      aria-busy={loading}
+    >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-bold text-slate-900">
@@ -82,8 +169,14 @@ export function OrderBookPanel({
       {/* Stack the bid/ask ladders until the panel itself is wide enough.
           Viewport breakpoints are wrong for the dashboard side rail, where a
           desktop-width screen still leaves roughly 340px for this card. */}
+      {error && (
+        <p role="status" className="mb-2 text-[11px] text-rose-600">
+          Order book refresh failed: {error}
+        </p>
+      )}
+
       {loading && !book ? (
-        <div className="py-6 text-center text-xs text-slate-400">
+        <div role="status" className="py-6 text-center text-xs text-slate-400">
           Loading simulated order book...
         </div>
       ) : (

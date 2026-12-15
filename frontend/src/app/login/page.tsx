@@ -13,7 +13,7 @@ import { subscribeToAuthEvents } from "@/lib/authEvents";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login } = useAuth();
+  const { login, user, token, isLoading, isSessionRestoring } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +32,27 @@ export default function LoginPage() {
   });
   const isBusy = submitting || google.isPending;
 
+  useEffect(() => {
+    if (
+      !isLoading &&
+      !isSessionRestoring &&
+      user &&
+      token &&
+      !submitting &&
+      !google.isPending
+    ) {
+      router.replace("/");
+    }
+  }, [
+    google.isPending,
+    isLoading,
+    isSessionRestoring,
+    router,
+    submitting,
+    token,
+    user,
+  ]);
+
   useEffect(
     () =>
       subscribeToAuthEvents((event) => {
@@ -48,15 +69,21 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (google.isPending) return;
+    if (submitting || google.isPending) return;
 
     setError(null);
     setNotice(null);
     setNeedsVerification(false);
 
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError("Enter your email address first.");
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await login({ email, password });
+      await login({ email: trimmedEmail, password });
       router.push("/");
     } catch (err) {
       if (err instanceof ApiError) {
@@ -73,16 +100,19 @@ export default function LoginPage() {
   };
 
   const handleResend = async () => {
-    if (!email.trim()) {
+    if (resending) return;
+
+    const trimmedEmail = email.trim();
+    setNotice(null);
+    if (!trimmedEmail) {
       setError("Enter your email address first.");
       return;
     }
 
     setResending(true);
     setError(null);
-    setNotice(null);
     try {
-      const result = await resendVerificationEmail(email);
+      const result = await resendVerificationEmail(trimmedEmail);
       setNotice(result.message);
     } catch (err) {
       setError(
@@ -111,13 +141,19 @@ export default function LoginPage() {
         </div>
 
         {notice && (
-          <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+          <div
+            role="status"
+            className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800"
+          >
             {notice}
           </div>
         )}
 
         {error && (
-          <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          <div
+            role="alert"
+            className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+          >
             {error}
           </div>
         )}
@@ -126,7 +162,7 @@ export default function LoginPage() {
           <button
             type="button"
             onClick={handleResend}
-            disabled={resending}
+            disabled={resending || isBusy}
             className="mb-4 w-full rounded-lg border border-slate-300 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
           >
             {resending ? "Sending..." : "Resend verification email"}
@@ -152,6 +188,7 @@ export default function LoginPage() {
               id="login-email"
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="trader@example.com"

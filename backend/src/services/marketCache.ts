@@ -55,7 +55,15 @@ export async function setCachedQuotes(quotes: MarketQuote[]): Promise<void> {
       "EX",
       ALL_QUOTES_TTL_SECONDS
     );
-    await pipeline.exec();
+    const pipelineResult = await pipeline.exec();
+    if (pipelineResult) {
+      for (const [err] of pipelineResult) {
+        if (err) {
+          console.warn("[PSX Market Cache] Pipeline write error:", err.message);
+          break;
+        }
+      }
+    }
   } catch {
     // Non-fatal cache write failure
   }

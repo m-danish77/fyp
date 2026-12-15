@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { TradeCard } from "@/components/TradeCard";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
@@ -16,8 +16,24 @@ function formatSignedPKR(value: number): string {
   return `${prefix}${formatPKR(Math.abs(value))}`;
 }
 
+function pnlTone(value: number): string {
+  if (value > 0) return "text-emerald-600";
+  if (value < 0) return "text-rose-600";
+  return "text-slate-500";
+}
+
+interface RecentTradesState {
+  sessionKey: string;
+  trades: TradeRecord[];
+}
+
+interface RecentTradesError {
+  sessionKey: string;
+  message: string;
+}
+
 export default function PortfolioPage() {
-  const { user, token, account, isLoading: authLoading } = useAuth();
+  const { user, token, isLoading: authLoading } = useAuth();
   const { lastOrderEvent } = useRealtime();
   const {
     summary,
@@ -27,26 +43,60 @@ export default function PortfolioPage() {
     refresh: refreshPortfolio,
   } = usePortfolio();
 
-  const [recentTrades, setRecentTrades] = useState<TradeRecord[]>([]);
+  const sessionKey = user && token ? `${user.id}:${token}` : null;
+  const [recentState, setRecentState] = useState<RecentTradesState | null>(
+    null
+  );
   const [loadingTrades, setLoadingTrades] = useState<boolean>(false);
+  const [tradesError, setTradesError] = useState<RecentTradesError | null>(
+    null
+  );
+  const tradesRequestIdRef = useRef(0);
 
   const loadRecentTrades = useCallback(async () => {
-    if (!token) return;
+    if (!token || !sessionKey) return;
+    const requestId = ++tradesRequestIdRef.current;
+    const isCurrent = () => requestId === tradesRequestIdRef.current;
     setLoadingTrades(true);
+    setTradesError(null);
     try {
       const res = await apiFetch<TradesListResponse>("/api/trades?limit=8", {
         token,
       });
-      setRecentTrades(res.trades);
-    } catch {
-      // Non-blocking secondary feed; keep prior trades on transient errors.
+      if (!isCurrent()) return;
+      setRecentState((prev) => {
+        const existing =
+          prev?.sessionKey === sessionKey ? prev.trades : [];
+        // Merge rather than replace so a realtime trade received while this
+        // request was in flight cannot be lost.
+        const byId = new Map<string, TradeRecord>();
+        for (const trade of res.trades) byId.set(trade.id, trade);
+        for (const trade of existing) {
+          if (!byId.has(trade.id)) byId.set(trade.id, trade);
+        }
+        const merged = Array.from(byId.values())
+          .sort(
+            (a, b) => Date.parse(b.executedAt) - Date.parse(a.executedAt)
+          )
+          .slice(0, 8);
+        return { sessionKey, trades: merged };
+      });
+    } catch (err) {
+      if (!isCurrent()) return;
+      setTradesError({
+        sessionKey,
+        message:
+          err instanceof Error
+            ? err.message
+            : "Failed to load recent trading history.",
+      });
     } finally {
-      setLoadingTrades(false);
+      if (isCurrent()) setLoadingTrades(false);
     }
-  }, [token]);
+  }, [sessionKey, token]);
 
   useEffect(() => {
-    if (!user || !token) return;
+    if (!sessionKey) return;
     let active = true;
 
     Promise.resolve().then(async () => {
@@ -56,19 +106,35 @@ export default function PortfolioPage() {
 
     return () => {
       active = false;
+      // Invalidate responses from the previous session/token.
+      tradesRequestIdRef.current += 1;
     };
-  }, [loadRecentTrades, token, user]);
+  }, [loadRecentTrades, sessionKey]);
+
+  const recentTrades =
+    recentState?.sessionKey === sessionKey ? recentState.trades : [];
+  const recentTradesError =
+    tradesError?.sessionKey === sessionKey ? tradesError.message : null;
 
   useEffect(() => {
     const newTrade = lastOrderEvent?.trade;
-    if (!newTrade || !user || !token) return;
+    if (!newTrade || !sessionKey) return;
+    let active = true;
     Promise.resolve().then(() => {
-      setRecentTrades((prev) => {
-        if (prev.some((t) => t.id === newTrade.id)) return prev;
-        return [newTrade, ...prev].slice(0, 8);
+      if (!active) return;
+      setRecentState((prev) => {
+        const existing = prev?.sessionKey === sessionKey ? prev.trades : [];
+        if (existing.some((trade) => trade.id === newTrade.id)) return prev;
+        return {
+          sessionKey,
+          trades: [newTrade, ...existing].slice(0, 8),
+        };
       });
     });
-  }, [lastOrderEvent, token, user]);
+    return () => {
+      active = false;
+    };
+  }, [lastOrderEvent, sessionKey]);
 
   if (!authLoading && !user) {
     return (
@@ -101,21 +167,33 @@ export default function PortfolioPage() {
     );
   }
 
-  const cashBalance = summary?.cashBalance ?? account?.balance ?? 0;
-  const availableBuyingPower = summary?.availableBuyingPower ?? cashBalance;
-  const totalInvested = summary?.totalInvested ?? 0;
-  const totalHoldingsValue = summary?.totalHoldingsValue ?? 0;
-  const totalSharesHeld = summary?.totalSharesHeld ?? 0;
-  const totalUnrealizedPnl = summary?.totalUnrealizedPnl ?? 0;
-  const totalUnrealizedPnlPercent = summary?.totalUnrealizedPnlPercent ?? 0;
-  const totalRealizedPnl = summary?.totalRealizedPnl ?? 0;
-  const totalDayChange = summary?.totalDayChange ?? 0;
-  const totalDayChangePercent = summary?.totalDayChangePercent ?? 0;
-  const totalEquity = summary?.totalEquity ?? cashBalance;
+  const hasSummary = Boolean(summary);
+  const cashBalance = summary?.cashBalance;
+  const availableBuyingPower = summary?.availableBuyingPower;
+  const totalInvested = summary?.totalInvested;
+  const totalHoldingsValue = summary?.totalHoldingsValue;
+  const totalSharesHeld = summary?.totalSharesHeld;
+  const totalUnrealizedPnl = summary?.totalUnrealizedPnl;
+  const totalUnrealizedPnlPercent = summary?.totalUnrealizedPnlPercent;
+  const totalRealizedPnl = summary?.totalRealizedPnl;
+  const totalDayChange = summary?.totalDayChange;
+  const totalDayChangePercent = summary?.totalDayChangePercent;
+  const totalEquity = summary?.totalEquity;
 
-  const unrealizedUp = totalUnrealizedPnl >= 0;
-  const realizedUp = totalRealizedPnl >= 0;
-  const dayUp = totalDayChange >= 0;
+  const showPkr = (value: number | undefined) =>
+    hasSummary && typeof value === "number" ? formatPKR(value) : "—";
+  const showSignedPkr = (value: number | undefined) =>
+    hasSummary && typeof value === "number"
+      ? formatSignedPKR(value)
+      : "—";
+  const showPercent = (
+    value: number | undefined,
+    { signed = false }: { signed?: boolean } = {}
+  ) => {
+    if (!hasSummary || typeof value !== "number") return "—";
+    const prefix = signed && value > 0 ? "+" : "";
+    return `${prefix}${value.toFixed(2)}%`;
+  };
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-5 px-3 py-6 sm:space-y-6 sm:px-4 sm:py-8">
@@ -134,12 +212,16 @@ export default function PortfolioPage() {
             type="button"
             disabled={portfolioLoading || loadingTrades}
             onClick={() => {
-              refreshPortfolio();
-              loadRecentTrades();
+              void refreshPortfolio();
+              void loadRecentTrades();
             }}
             className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            {portfolioLoading ? "Refreshing..." : "Refresh"}
+            {portfolioLoading
+              ? "Refreshing portfolio..."
+              : loadingTrades
+              ? "Refreshing trades..."
+              : "Refresh"}
           </button>
           <Link
             href="/"
@@ -151,8 +233,21 @@ export default function PortfolioPage() {
       </div>
 
       {portfolioError && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
-          {portfolioError}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700"
+        >
+          <span>{portfolioError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              void refreshPortfolio();
+            }}
+            disabled={portfolioLoading}
+            className="rounded-md border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -163,7 +258,7 @@ export default function PortfolioPage() {
             Total Account Equity
           </div>
           <div className="mt-1 font-mono text-2xl font-bold text-slate-900">
-            {formatPKR(totalEquity)}
+            {showPkr(totalEquity)}
           </div>
           <div className="mt-1 text-xs text-slate-400">
             Cash + Current Holdings Value
@@ -175,10 +270,10 @@ export default function PortfolioPage() {
             Available Virtual Cash
           </div>
           <div className="mt-1 font-mono text-2xl font-bold text-slate-900">
-            {formatPKR(cashBalance)}
+            {showPkr(cashBalance)}
           </div>
           <div className="mt-1 flex items-center justify-between text-xs text-slate-400">
-            <span>Buying power: {formatPKR(availableBuyingPower)}</span>
+            <span>Buying power: {showPkr(availableBuyingPower)}</span>
             <Link
               href="/funds"
               className="font-semibold text-blue-600 hover:underline"
@@ -193,11 +288,14 @@ export default function PortfolioPage() {
             Total Investment
           </div>
           <div className="mt-1 font-mono text-2xl font-bold text-slate-900">
-            {formatPKR(totalInvested)}
+            {showPkr(totalInvested)}
           </div>
           <div className="mt-1 text-xs text-slate-400">
-            {holdings.length} active stocks ·{" "}
-            {totalSharesHeld.toLocaleString("en-PK")} shares owned
+            {hasSummary
+              ? `${holdings.length} active stocks · ${(
+                  totalSharesHeld ?? 0
+                ).toLocaleString("en-PK")} shares owned`
+              : "Waiting for portfolio data..."}
           </div>
         </div>
 
@@ -206,15 +304,15 @@ export default function PortfolioPage() {
             Current Portfolio Value
           </div>
           <div className="mt-1 font-mono text-2xl font-bold text-slate-900">
-            {formatPKR(totalHoldingsValue)}
+            {showPkr(totalHoldingsValue)}
           </div>
           <div
             className={`mt-1 font-mono text-xs font-medium ${
-              dayUp ? "text-emerald-600" : "text-rose-600"
+              hasSummary ? pnlTone(totalDayChange ?? 0) : "text-slate-400"
             }`}
           >
-            Day: {formatSignedPKR(totalDayChange)} ({dayUp ? "+" : ""}
-            {totalDayChangePercent.toFixed(2)}%)
+            Day: {showSignedPkr(totalDayChange)} (
+            {showPercent(totalDayChangePercent, { signed: true })})
           </div>
         </div>
 
@@ -224,18 +322,17 @@ export default function PortfolioPage() {
           </div>
           <div
             className={`mt-1 font-mono text-2xl font-bold ${
-              unrealizedUp ? "text-emerald-600" : "text-rose-600"
+              hasSummary ? pnlTone(totalUnrealizedPnl ?? 0) : "text-slate-400"
             }`}
           >
-            {formatSignedPKR(totalUnrealizedPnl)}
+            {showSignedPkr(totalUnrealizedPnl)}
           </div>
           <div
             className={`mt-1 font-mono text-xs font-medium ${
-              unrealizedUp ? "text-emerald-600" : "text-rose-600"
+              hasSummary ? pnlTone(totalUnrealizedPnl ?? 0) : "text-slate-400"
             }`}
           >
-            {unrealizedUp ? "+" : ""}
-            {totalUnrealizedPnlPercent.toFixed(2)}% on active holdings
+            {showPercent(totalUnrealizedPnlPercent, { signed: true })} on active holdings
           </div>
         </div>
 
@@ -245,10 +342,10 @@ export default function PortfolioPage() {
           </div>
           <div
             className={`mt-1 font-mono text-2xl font-bold ${
-              realizedUp ? "text-emerald-600" : "text-rose-600"
+              hasSummary ? pnlTone(totalRealizedPnl ?? 0) : "text-slate-400"
             }`}
           >
-            {formatSignedPKR(totalRealizedPnl)}
+            {showSignedPkr(totalRealizedPnl)}
           </div>
           <div className="mt-1 text-xs text-slate-400">
             Closed profit/loss from SELL trades
@@ -296,9 +393,6 @@ export default function PortfolioPage() {
                 shown from md upward where it fits without clipping. */}
             <div className="space-y-3 sm:grid sm:grid-cols-2 sm:gap-3 sm:space-y-0 lg:hidden">
               {holdings.map((h) => {
-                const pnlUp = h.unrealizedPnl >= 0;
-                const stockDayUp = h.dayChange >= 0;
-
                 return (
                   <article
                     key={h.id}
@@ -318,14 +412,14 @@ export default function PortfolioPage() {
                       </div>
                       <div className="shrink-0 text-right">
                         <div
-                          className={`font-mono text-sm font-semibold ${
-                            pnlUp ? "text-emerald-600" : "text-rose-600"
-                          }`}
+                          className={`font-mono text-sm font-semibold ${pnlTone(
+                            h.unrealizedPnl
+                          )}`}
                         >
                           {formatSignedPKR(h.unrealizedPnl)}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          ({pnlUp ? "+" : ""}
+                          ({h.unrealizedPnl > 0 ? "+" : ""}
                           {h.unrealizedPnlPercent.toFixed(2)}%)
                         </div>
                       </div>
@@ -348,12 +442,8 @@ export default function PortfolioPage() {
                         <dt className="text-slate-400">LTP (Day)</dt>
                         <dd className="mt-0.5 font-mono text-slate-700">
                           {formatPKR(h.currentPrice)}{" "}
-                          <span
-                            className={
-                              stockDayUp ? "text-emerald-600" : "text-rose-600"
-                            }
-                          >
-                            ({stockDayUp ? "+" : ""}
+                          <span className={pnlTone(h.dayChange)}>
+                            ({h.dayChange > 0 ? "+" : ""}
                             {h.dayChangePercent.toFixed(2)}%)
                           </span>
                         </dd>
@@ -400,9 +490,6 @@ export default function PortfolioPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {holdings.map((h) => {
-                    const pnlUp = h.unrealizedPnl >= 0;
-                    const stockDayUp = h.dayChange >= 0;
-
                     return (
                       <tr key={h.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3">
@@ -427,11 +514,9 @@ export default function PortfolioPage() {
                             {formatPKR(h.currentPrice)}
                           </div>
                           <div
-                            className={`text-[11px] ${
-                              stockDayUp ? "text-emerald-600" : "text-rose-600"
-                            }`}
+                            className={`text-[11px] ${pnlTone(h.dayChange)}`}
                           >
-                            {stockDayUp ? "+" : ""}
+                            {h.dayChange > 0 ? "+" : ""}
                             {h.dayChangePercent.toFixed(2)}%
                           </div>
                         </td>
@@ -442,13 +527,13 @@ export default function PortfolioPage() {
                           {formatPKR(h.currentValue)}
                         </td>
                         <td
-                          className={`px-4 py-3 text-right font-mono font-semibold ${
-                            pnlUp ? "text-emerald-600" : "text-rose-600"
-                          }`}
+                          className={`px-4 py-3 text-right font-mono font-semibold ${pnlTone(
+                            h.unrealizedPnl
+                          )}`}
                         >
                           <div>{formatSignedPKR(h.unrealizedPnl)}</div>
                           <div className="text-[11px] font-medium">
-                            ({pnlUp ? "+" : ""}
+                            ({h.unrealizedPnl > 0 ? "+" : ""}
                             {h.unrealizedPnlPercent.toFixed(2)}%)
                           </div>
                         </td>
@@ -487,10 +572,34 @@ export default function PortfolioPage() {
           </Link>
         </div>
 
+        {recentTradesError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700"
+          >
+            <span>Could not load recent trading history: {recentTradesError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                void loadRecentTrades();
+              }}
+              disabled={loadingTrades}
+              className="rounded-md border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         {recentTrades.length === 0 && (
-          <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500 shadow-xs">
+          <div
+            role={recentTradesError ? undefined : "status"}
+            className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500 shadow-xs"
+          >
             {loadingTrades
               ? "Loading trading history..."
+              : recentTradesError
+              ? "Trading history is unavailable."
               : "No executed trades recorded yet."}
           </div>
         )}

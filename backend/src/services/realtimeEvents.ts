@@ -78,11 +78,21 @@ class RealtimeEventBus {
     };
 
     sub.on("message", this.boundMessageHandler);
-    await sub.subscribe(
-      REDIS_CHANNEL_MARKET_TICKS,
-      REDIS_CHANNEL_USER_ORDERS,
-      REDIS_CHANNEL_USER_PORTFOLIO
-    );
+    try {
+      await sub.subscribe(
+        REDIS_CHANNEL_MARKET_TICKS,
+        REDIS_CHANNEL_USER_ORDERS,
+        REDIS_CHANNEL_USER_PORTFOLIO
+      );
+    } catch (err) {
+      sub.off("message", this.boundMessageHandler);
+      this.boundMessageHandler = null;
+      console.warn(
+        "[PSX Redis Pub/Sub] Subscribe failed, using in-process events:",
+        err instanceof Error ? err.message : err
+      );
+      return false;
+    }
 
     this.redisPubSubActive = true;
     console.log("[PSX Redis Pub/Sub] Subscribed to real-time channels");
@@ -118,7 +128,9 @@ class RealtimeEventBus {
     localChannel: string,
     event: unknown
   ) {
-    if (this.redisPubSubActive) {
+    // Only use Redis when the subscriber connection is also ready. Otherwise a
+    // successful publish could be consumed by nobody and the event would be lost.
+    if (this.redisPubSubActive && isRedisConnected()) {
       const { pub } = getRedisPubSubClients();
       if (pub) {
         void pub.publish(redisChannel, JSON.stringify(event)).catch(() => {

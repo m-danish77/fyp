@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { FALLBACK_INDICES, formatPKR } from "@/data/mockDashboard";
-import { API_BASE_URL } from "@/lib/api";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 import { IndexPreview, MarketPreviewResponse } from "@/types/market";
+import type { WsConnectionState } from "@/types/realtime";
 
 const subscribeToNothing = () => () => {};
 const getClientSnapshot = () => true;
@@ -27,6 +28,40 @@ function isActivePath(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
 }
 
+function getConnectionPresentation(
+  connectionState: WsConnectionState,
+  apiConnected: boolean | null,
+  marketStatus: "SIMULATED_OPEN" | "SIMULATED_CLOSED"
+) {
+  if (connectionState === "connected") {
+    return {
+      label:
+        marketStatus === "SIMULATED_CLOSED" ? "WS · Closed" : "WS Live",
+      tone: "bg-emerald-50 text-emerald-700",
+      dotTone: "animate-pulse bg-emerald-500",
+    };
+  }
+  if (apiConnected === true) {
+    return {
+      label: "API Live",
+      tone: "bg-emerald-50 text-emerald-700",
+      dotTone: "bg-emerald-500",
+    };
+  }
+  if (apiConnected === false) {
+    return {
+      label: "Preview Mode",
+      tone: "bg-slate-100 text-slate-600",
+      dotTone: "bg-slate-400",
+    };
+  }
+  return {
+    label: "Connecting...",
+    tone: "bg-blue-50 text-blue-700",
+    dotTone: "bg-blue-500",
+  };
+}
+
 export function AppNavbar() {
   const pathname = usePathname();
   const { user, account, isLoading, logout } = useAuth();
@@ -38,12 +73,19 @@ export function AppNavbar() {
   const [fallbackIndices, setFallbackIndices] =
     useState<IndexPreview[]>(FALLBACK_INDICES);
   const [apiConnected, setApiConnected] = useState<boolean | null>(null);
-  // Tie the open panel to the route it was opened on. Navigating (including
-  // browser back/forward) closes it without a setState-in-effect render cycle.
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const menuPanelRef = useRef<HTMLDivElement | null>(null);
+  // Tie the open panel to the route it was opened on. When the pathname
+  // changes, normalize the state during render so navigating away (including
+  // browser back/forward and returning to a previously visited pathname)
+  // always leaves the menu closed without a setState-in-effect cycle.
   const [menuState, setMenuState] = useState<{
     open: boolean;
     pathname: string;
   }>({ open: false, pathname });
+  if (menuState.pathname !== pathname) {
+    setMenuState({ open: false, pathname });
+  }
   const mobileMenuOpen = menuState.open && menuState.pathname === pathname;
   const setMobileMenuOpen = (open: boolean) =>
     setMenuState({ open, pathname });
@@ -68,66 +110,132 @@ export function AppNavbar() {
   const displayMarketStatus = hasMounted ? marketStatus : "SIMULATED_OPEN";
 
   useEffect(() => {
-    let active = true;
+    let cancelled = false;
+    let inFlight = false;
+    let requestId = 0;
 
     async function loadHeaderMarket() {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      const currentRequestId = ++requestId;
       try {
-        const res = await fetch(`${API_BASE_URL}/api/market/preview`);
-        if (!active) return;
-        if (res.ok) {
-          const data = (await res.json()) as MarketPreviewResponse;
-          if (Array.isArray(data.indices) && data.indices.length > 0) {
-            setFallbackIndices(data.indices);
-          }
-          setApiConnected(true);
-        } else {
+        const data = await apiFetch<MarketPreviewResponse>(
+          "/api/market/preview"
+        );
+        if (cancelled || currentRequestId !== requestId) return;
+        if (Array.isArray(data.indices) && data.indices.length > 0) {
+          setFallbackIndices(data.indices);
+        }
+        setApiConnected(true);
+      } catch {
+        if (!cancelled && currentRequestId === requestId) {
           setApiConnected(false);
         }
-      } catch {
-        if (active) setApiConnected(false);
+      } finally {
+        inFlight = false;
       }
     }
 
     loadHeaderMarket();
+    const intervalId = window.setInterval(loadHeaderMarket, 30_000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        loadHeaderMarket();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", loadHeaderMarket);
+
     return () => {
-      active = false;
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", loadHeaderMarket);
     };
   }, []);
 
-  // Route changes are handled by deriving `mobileMenuOpen` from the pathname.
-
   useEffect(() => {
     if (!mobileMenuOpen) return;
+    const panel = menuPanelRef.current;
+    const opener = menuButtonRef.current;
+    if (!panel) return;
+
+    const focusableSelector = [
+      "a[href]",
+      "button:not([disabled])",
+      "input:not([disabled])",
+      "select:not([disabled])",
+      "textarea:not([disabled])",
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(",");
+    const getFocusable = () =>
+      Array.from(panel.querySelectorAll<HTMLElement>(focusableSelector)).filter(
+        (element) => element.getClientRects().length > 0
+      );
+
+    const initialFocusables = getFocusable();
+    (initialFocusables[0] ?? panel).focus();
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         setMenuState((state) => ({ ...state, open: false }));
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusables = getFocusable();
+      if (focusables.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !panel.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !panel.contains(active)) {
+        event.preventDefault();
+        first.focus();
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      if (opener && document.contains(opener)) {
+        const active = document.activeElement;
+        if (
+          !active ||
+          active === document.body ||
+          panel.contains(active) ||
+          !document.contains(active)
+        ) {
+          opener.focus();
+        }
+      }
+    };
   }, [mobileMenuOpen]);
 
-  const connectionLabel =
-    displayConnectionState === "connected"
-      ? displayMarketStatus === "SIMULATED_CLOSED"
-        ? "WS · Closed"
-        : "WS Live"
-      : displayApiConnected === true
-      ? "API Live"
-      : displayApiConnected === false
-      ? "Preview Mode"
-      : "Connecting...";
-
-  const connectionTone =
-    displayConnectionState === "connected" || displayApiConnected === true
-      ? "bg-emerald-50 text-emerald-700"
-      : displayApiConnected === false
-      ? "bg-slate-100 text-slate-600"
-      : "bg-blue-50 text-blue-700";
+  const connection = getConnectionPresentation(
+    displayConnectionState,
+    displayApiConnected,
+    displayMarketStatus
+  );
 
   return (
     <>
-      <div className="border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-center text-[11px] font-medium leading-5 text-amber-900 sm:px-4 sm:text-xs">
+      <div
+        className="border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-center text-[11px] font-medium leading-5 text-amber-900 sm:px-4 sm:text-xs"
+        inert={mobileMenuOpen || undefined}
+      >
         <span className="sm:hidden">
           Academic simulation · Virtual funds · Simulated market data
         </span>
@@ -139,8 +247,11 @@ export function AppNavbar() {
       </div>
 
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
-          <div className="flex min-w-0 items-center gap-6">
+        <div className="relative z-10 flex items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
+          <div
+            className="flex min-w-0 items-center gap-6"
+            inert={mobileMenuOpen || undefined}
+          >
             <Link
               href="/"
               className="flex shrink-0 items-center gap-2"
@@ -195,6 +306,7 @@ export function AppNavbar() {
           <nav
             className="hidden items-center gap-0.5 lg:flex"
             aria-label="Primary navigation"
+            inert={mobileMenuOpen || undefined}
           >
             {NAV_LINKS.map((item) => {
               const isActive = isActivePath(pathname, item.href);
@@ -227,27 +339,23 @@ export function AppNavbar() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-            <ThemeToggle />
-
-            <span
-              className={`hidden items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium xl:inline-flex ${connectionTone}`}
-              title={`Backend API (${API_BASE_URL}) · Market: ${displayMarketStatus}`}
+            <div
+              className="flex items-center gap-2 sm:gap-2.5"
+              inert={mobileMenuOpen || undefined}
             >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  displayConnectionState === "connected"
-                    ? "animate-pulse bg-emerald-500"
-                    : displayApiConnected === true
-                    ? "bg-emerald-500"
-                    : displayApiConnected === false
-                    ? "bg-slate-400"
-                    : "bg-blue-500"
-                }`}
-              />
-              {connectionLabel}
-            </span>
+              <ThemeToggle />
 
-            <div className="hidden items-center gap-2 lg:flex">
+              <span
+                className={`hidden items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium xl:inline-flex ${connection.tone}`}
+                title={`Backend API (${API_BASE_URL}) · Market: ${displayMarketStatus}`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${connection.dotTone}`}
+                />
+                {connection.label}
+              </span>
+
+              <div className="hidden items-center gap-2 lg:flex">
               {hasMounted && !isLoading && user ? (
                 <>
                   <Link
@@ -294,14 +402,17 @@ export function AppNavbar() {
                   </Link>
                 </>
               )}
+              </div>
             </div>
 
             <button
+              ref={menuButtonRef}
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-navigation"
+              aria-haspopup="dialog"
               className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 lg:hidden"
             >
               {mobileMenuOpen ? (
@@ -334,28 +445,34 @@ export function AppNavbar() {
         </div>
 
         {mobileMenuOpen && (
-          <div
-            id="mobile-navigation"
-            className="absolute inset-x-0 top-full max-h-[calc(100dvh-6rem)] overflow-y-auto border-t border-slate-200 bg-white px-3 pb-4 pt-3 shadow-xl lg:hidden"
-          >
+          <>
+            <button
+              type="button"
+              aria-label="Close menu"
+              tabIndex={-1}
+              onClick={() => setMobileMenuOpen(false)}
+              className="fixed inset-0 z-0 cursor-default bg-slate-900/30 lg:hidden"
+            />
+            <div
+              ref={menuPanelRef}
+              id="mobile-navigation"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Mobile menu"
+              tabIndex={-1}
+              className="absolute inset-x-0 top-full z-10 max-h-[calc(100dvh-6rem)] overflow-y-auto border-t border-slate-200 bg-white px-3 pb-4 pt-3 shadow-xl outline-none lg:hidden"
+            >
             <div className="mb-2 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
               <div className="text-xs font-medium text-slate-500">
                 Simulated market
               </div>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${connectionTone}`}
+                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${connection.tone}`}
               >
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    displayConnectionState === "connected" ||
-                    displayApiConnected === true
-                      ? "bg-emerald-500"
-                      : displayApiConnected === false
-                      ? "bg-slate-400"
-                      : "bg-blue-500"
-                  }`}
+                  className={`h-1.5 w-1.5 rounded-full ${connection.dotTone}`}
                 />
-                {connectionLabel}
+                {connection.label}
               </span>
             </div>
 
@@ -457,6 +574,7 @@ export function AppNavbar() {
               )}
             </div>
           </div>
+          </>
         )}
       </header>
     </>

@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useRealtime } from "@/context/RealtimeContext";
-import { formatPKR, INITIAL_VIRTUAL_CASH_PKR } from "@/data/mockDashboard";
+import { formatPKR } from "@/data/mockDashboard";
 import { useOrderAvailability } from "@/hooks/useOrderAvailability";
 import { apiFetch } from "@/lib/api";
 import { OrderSide, OrderType, StockPreview } from "@/types/market";
@@ -18,20 +18,46 @@ interface OrderTicketPanelProps {
   onOrderSuccess?: (order: OrderRecord) => void;
 }
 
+interface FeedbackState {
+  scope: string;
+  errorMessage?: string;
+  order?: OrderRecord;
+  trade?: TradeRecord | null;
+}
+
 const QUANTITY_PRESETS = [10, 50, 100, 500];
+
+function getOrderFeedbackTitle(
+  order: OrderRecord,
+  trade: TradeRecord | null
+): string {
+  if (trade) return `Trade Executed (${order.status})`;
+  if (order.status === "REJECTED") return "Order Rejected";
+  if (order.status === "CANCELLED") return "Order Cancelled";
+  if (order.orderType === "LIMIT") {
+    if (order.status === "OPEN" || order.status === "PENDING") {
+      return `Limit Order Placed (${order.status})`;
+    }
+    return `Limit Order (${order.status})`;
+  }
+  return `Market Order (${order.status})`;
+}
 
 export function OrderTicketPanel({
   stock,
   side,
   onSideChange,
-  availableCash = INITIAL_VIRTUAL_CASH_PKR,
+  availableCash,
   onOrderSuccess,
 }: OrderTicketPanelProps) {
   const { user, token, refreshProfile } = useAuth();
   const { connectionState, marketStatus } = useRealtime();
-  const { availability, refresh: refreshAvailability } = useOrderAvailability(
-    stock.symbol
-  );
+  const {
+    availability,
+    loading: availabilityLoading,
+    error: availabilityError,
+    refresh: refreshAvailability,
+  } = useOrderAvailability(stock.symbol);
 
   const [orderType, setOrderType] = useState<OrderType>("MARKET");
   const [quantityInput, setQuantityInput] = useState<string>("100");
@@ -39,9 +65,29 @@ export function OrderTicketPanel({
     stock.price.toFixed(2)
   );
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [createdOrder, setCreatedOrder] = useState<OrderRecord | null>(null);
-  const [executedTrade, setExecutedTrade] = useState<TradeRecord | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
+
+  const feedbackScope = `${stock.symbol}:${side}`;
+  const scopedFeedback = feedback?.scope === feedbackScope ? feedback : null;
+  const errorMessage = scopedFeedback?.errorMessage ?? null;
+  const createdOrder = scopedFeedback?.order ?? null;
+  const executedTrade = scopedFeedback?.trade ?? null;
+
+  const sessionRef = useRef({
+    key: `${user?.id ?? ""}:${token ?? ""}`,
+  });
+
+  useEffect(() => {
+    sessionRef.current.key = `${user?.id ?? ""}:${token ?? ""}`;
+  }, [user?.id, token]);
+
+  const mountedRef = useRef(true);
+  useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    []
+  );
 
   const parsedQuantity = Number.parseInt(quantityInput, 10);
   const validQuantity =
@@ -59,44 +105,62 @@ export function OrderTicketPanel({
   const isBuy = side === "BUY";
 
   const buyingPower = availability?.availableBuyingPower ?? availableCash;
+  const hasBuyingPower =
+    typeof buyingPower === "number" && Number.isFinite(buyingPower);
   const reservedCash = availability?.reservedCash ?? 0;
   const unblockedShares = availability?.unblockedShares ?? 0;
   const ownedShares = availability?.ownedShares ?? 0;
+  // Prefer the live socket status, otherwise the server-confirmed availability.
+  // Unknown status (disconnected and not loaded yet) must not be treated as open.
   const isMarketOpen =
     connectionState === "connected"
       ? marketStatus === "SIMULATED_OPEN"
-      : availability?.isMarketOpen ?? true;
+      : availability
+      ? availability.isMarketOpen
+      : null;
 
-  const clearFeedback = () => {
-    setErrorMessage(null);
-    setCreatedOrder(null);
-    setExecutedTrade(null);
-  };
+  const clearFeedback = () => setFeedback(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     clearFeedback();
 
+    const requestScope = feedbackScope;
+    const requestSessionKey = sessionRef.current.key;
+
     if (!user || !token) {
-      setErrorMessage("Please sign in to place simulated orders.");
+      setFeedback({
+        scope: requestScope,
+        errorMessage: "Please sign in to place simulated orders.",
+      });
       return;
     }
 
     if (!/^\d+$/.test(quantityInput.trim()) || validQuantity <= 0) {
-      setErrorMessage("Quantity must be a positive whole number of shares.");
+      setFeedback({
+        scope: requestScope,
+        errorMessage: "Quantity must be a positive whole number of shares.",
+      });
       return;
     }
 
     if (orderType === "LIMIT") {
       if (!Number.isFinite(parsedLimitPrice) || parsedLimitPrice <= 0) {
-        setErrorMessage("Enter a valid positive limit price.");
+        setFeedback({
+          scope: requestScope,
+          errorMessage: "Enter a valid positive limit price.",
+        });
         return;
       }
       if (
         Math.abs(parsedLimitPrice - Math.round(parsedLimitPrice * 100) / 100) >
         1e-6
       ) {
-        setErrorMessage("Limit price can have at most 2 decimal places.");
+        setFeedback({
+          scope: requestScope,
+          errorMessage: "Limit price can have at most 2 decimal places.",
+        });
         return;
       }
     }
@@ -115,26 +179,42 @@ export function OrderTicketPanel({
         }),
       });
 
-      setCreatedOrder(result.order);
-      setExecutedTrade(result.trade ?? null);
+      if (!mountedRef.current) return;
+      // Ignore responses that arrive after logout or a user switch.
+      if (sessionRef.current.key !== requestSessionKey) return;
+
+      setFeedback({
+        scope: requestScope,
+        order: result.order,
+        trade: result.trade ?? null,
+      });
       // Release the submit state immediately; these refreshes only update
       // secondary UI and should not block the success feedback.
       void Promise.allSettled([refreshAvailability(), refreshProfile()]);
       onOrderSuccess?.(result.order);
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Failed to place order."
-      );
+      if (!mountedRef.current) return;
+      if (sessionRef.current.key !== requestSessionKey) return;
+      setFeedback({
+        scope: requestScope,
+        errorMessage:
+          err instanceof Error ? err.message : "Failed to place order.",
+      });
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
+
+  const orderWasRejected =
+    createdOrder?.status === "REJECTED" ||
+    createdOrder?.status === "CANCELLED";
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
       <div className="grid grid-cols-2 border-b border-slate-200">
         <button
           type="button"
+          aria-pressed={isBuy}
           onClick={() => {
             onSideChange("BUY");
             clearFeedback();
@@ -149,6 +229,7 @@ export function OrderTicketPanel({
         </button>
         <button
           type="button"
+          aria-pressed={!isBuy}
           onClick={() => {
             onSideChange("SELL");
             clearFeedback();
@@ -164,10 +245,26 @@ export function OrderTicketPanel({
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4 p-4">
-        {!isMarketOpen && (
-          <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+        {isMarketOpen === false && (
+          <div
+            role="status"
+            className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
+          >
             Simulated market is currently closed. New orders are paused.
           </div>
+        )}
+        {isMarketOpen === null && user && (
+          <div
+            role="status"
+            className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600"
+          >
+            Waiting for simulated market status...
+          </div>
+        )}
+        {availabilityError && user && (
+          <p role="status" className="text-[11px] text-rose-600">
+            {availabilityError}
+          </p>
         )}
 
         <div className="flex items-center justify-between text-xs text-slate-500">
@@ -177,6 +274,7 @@ export function OrderTicketPanel({
               <button
                 key={type}
                 type="button"
+                aria-pressed={orderType === type}
                 onClick={() => {
                   setOrderType(type);
                   clearFeedback();
@@ -274,7 +372,11 @@ export function OrderTicketPanel({
               <div className="flex items-start justify-between gap-3 text-slate-500">
                 <span>Available Buying Power</span>
                 <span className="whitespace-nowrap font-mono font-medium text-slate-700">
-                  {formatPKR(buyingPower)}
+                  {hasBuyingPower
+                    ? formatPKR(buyingPower as number)
+                    : availabilityLoading
+                    ? "Loading..."
+                    : "Unavailable"}
                 </span>
               </div>
               {reservedCash > 0 && (
@@ -290,7 +392,11 @@ export function OrderTicketPanel({
             <div className="flex items-start justify-between gap-3 text-slate-500">
               <span>Unblocked {stock.symbol} Shares</span>
               <span className="whitespace-nowrap font-mono font-medium text-slate-700">
-                {unblockedShares} / {ownedShares}
+                {availability
+                  ? `${unblockedShares} / ${ownedShares}`
+                  : availabilityLoading
+                  ? "Loading..."
+                  : "Unavailable"}
               </span>
             </div>
           )}
@@ -299,7 +405,7 @@ export function OrderTicketPanel({
         {user ? (
           <button
             type="submit"
-            disabled={submitting || !isMarketOpen}
+            disabled={submitting || isMarketOpen !== true}
             className={`w-full rounded-lg py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-60 ${
               isBuy
                 ? "bg-blue-600 hover:bg-blue-700"
@@ -328,17 +434,25 @@ export function OrderTicketPanel({
         )}
 
         {errorMessage && (
-          <div className="rounded-md border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+          <div
+            role="alert"
+            className="rounded-md border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700"
+          >
             {errorMessage}
           </div>
         )}
 
         {createdOrder && (
-          <div className="space-y-1 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+          <div
+            role={orderWasRejected ? "alert" : "status"}
+            className={`space-y-1 rounded-md border p-3 text-xs ${
+              orderWasRejected
+                ? "border-rose-200 bg-rose-50 text-rose-900"
+                : "border-emerald-200 bg-emerald-50 text-emerald-900"
+            }`}
+          >
             <div className="font-semibold">
-              {executedTrade
-                ? `Trade Executed (${createdOrder.status})`
-                : `Limit Order Placed (${createdOrder.status})`}
+              {getOrderFeedbackTitle(createdOrder, executedTrade)}
             </div>
             {executedTrade ? (
               <p>
@@ -357,12 +471,14 @@ export function OrderTicketPanel({
                 {createdOrder.limitPrice !== null
                   ? ` @ ${formatPKR(createdOrder.limitPrice)}`
                   : ` @ est. ${formatPKR(createdOrder.currentMarketPrice)}`}
-                )
+                ) · {createdOrder.status}
               </p>
             )}
             <Link
               href="/orders"
-              className="inline-block font-semibold text-emerald-700 underline"
+              className={`inline-block font-semibold underline ${
+                orderWasRejected ? "text-rose-700" : "text-emerald-700"
+              }`}
             >
               View Orders &amp; Trade History →
             </Link>

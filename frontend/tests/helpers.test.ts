@@ -9,11 +9,14 @@ import {
 import {
   buildSimulatedCandles,
   CHART_TIMEFRAMES,
+  isCurrentCandleBucket,
 } from "../src/lib/chart.ts";
 import { ApiError, apiFetch } from "../src/lib/api.ts";
+import { formatVolume, getChangeDirection } from "../src/lib/format.ts";
 import {
   getPasswordValidationError,
   isPasswordValid,
+  PASSWORD_MAX_LENGTH,
   PASSWORD_RULES,
 } from "../src/lib/passwordPolicy.ts";
 
@@ -31,6 +34,36 @@ describe("Frontend Currency & Market Helpers", () => {
       assert.equal(stock.isSimulated, true);
       assert.ok(stock.price > 0);
     }
+  });
+
+  it("formats volume in compact buckets and treats invalid values as zero", () => {
+    assert.equal(formatVolume(0), "0");
+    assert.equal(formatVolume(-25), "0");
+    assert.equal(formatVolume(Number.NaN), "0");
+    assert.equal(formatVolume(950), "950");
+    assert.equal(formatVolume(1_500), "1.50K");
+    assert.equal(formatVolume(2_500_000), "2.50M");
+    assert.equal(formatVolume(1_250_000_000), "1.25B");
+  });
+
+  it("classifies signed changes and neutral zero values", () => {
+    assert.equal(getChangeDirection(1.2), "up");
+    assert.equal(getChangeDirection(-0.01), "down");
+    assert.equal(getChangeDirection(0), "flat");
+    assert.equal(getChangeDirection(Number.NaN), "flat");
+  });
+
+  it("only treats the live candle bucket as current", () => {
+    const now = new Date("2026-12-15T10:07:00.000Z");
+    assert.equal(
+      isCurrentCandleBucket("2026-12-15T10:05:00.000Z", "1D", now),
+      true
+    );
+    assert.equal(
+      isCurrentCandleBucket("2026-12-15T09:55:00.000Z", "1D", now),
+      false
+    );
+    assert.equal(isCurrentCandleBucket("not-a-date", "1D", now), false);
   });
 
   it("builds deterministic complete candle series for every timeframe", () => {
@@ -87,6 +120,34 @@ describe("Frontend API Client", () => {
     }
   });
 
+  it("returns empty responses and rejects malformed successful payloads", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () =>
+        new Response(null, { status: 204 })) as typeof fetch;
+      const empty = await apiFetch<void>("/api/ping");
+      assert.equal(empty, undefined);
+
+      globalThis.fetch = (async () =>
+        new Response("<html>proxy error</html>", {
+          status: 200,
+          headers: { "Content-Type": "text/html" },
+        })) as typeof fetch;
+      await assert.rejects(
+        () =>
+          apiFetch<{ ok: boolean }>("/api/ping", {
+            token: "jwt-demo",
+          }),
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.status === 200 &&
+          err.message === "Server returned an invalid response."
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("attaches Authorization header and returns parsed JSON on success", async () => {
     const originalFetch = globalThis.fetch;
     let capturedAuth: string | null = null;
@@ -120,6 +181,18 @@ describe("Password Policy Helper", () => {
         assert.equal(rule.test(password), true, `${rule.id}: ${password}`);
       }
     }
+  });
+
+  it("rejects passwords longer than the maximum length", () => {
+    const atLimit = `Aa1!${"a".repeat(PASSWORD_MAX_LENGTH - 4)}`;
+    const overLimit = `${atLimit}a`;
+    assert.equal(atLimit.length, PASSWORD_MAX_LENGTH);
+    assert.equal(isPasswordValid(atLimit), true, "exactly at the limit");
+    assert.equal(isPasswordValid(overLimit), false, "one character over");
+    assert.equal(
+      getPasswordValidationError(overLimit),
+      `Password must be at most ${PASSWORD_MAX_LENGTH} characters.`
+    );
   });
 
   it("returns the first unmet requirement for weak passwords", () => {

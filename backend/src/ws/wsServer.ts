@@ -2,7 +2,7 @@ import { IncomingMessage, Server as HttpServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { prisma } from "../lib/prisma";
 import { marketDataService } from "../services/marketData";
-import { buildSimulatedIndices } from "../services/marketSimulator";
+import { buildSimulatedIndices } from "../services/marketData/indices";
 import { realtimeBus } from "../services/realtimeEvents";
 import { verifyAccessToken } from "../utils/jwt";
 
@@ -21,9 +21,24 @@ interface IncomingWsMessage {
 }
 
 function safeSend(ws: WebSocket, payload: unknown) {
-  if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(payload));
+  if (ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify(payload), (err) => {
+      if (err) {
+        // Send errors surface as socket errors; avoid crashing the process.
+        console.warn("[WS Send Error]", err.message);
+      }
+    });
+  } catch (err) {
+    console.warn(
+      "[WS Send Error]",
+      err instanceof Error ? err.message : String(err)
+    );
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 async function resolveUserIdFromToken(token: string): Promise<string | null> {
@@ -44,10 +59,18 @@ async function resolveUserIdFromToken(token: string): Promise<string | null> {
  * real-time market ticks and authenticated order/portfolio notifications.
  */
 export function attachWebSocketServer(httpServer: HttpServer) {
-  const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    path: "/ws",
+    maxPayload: 64 * 1024,
+  });
   const clients = new Map<WebSocket, ClientMeta>();
   const userSockets = new Map<string, Set<WebSocket>>();
   const userUnsubscribers = new Map<string, () => void>();
+
+  wss.on("error", (err) => {
+    console.warn("[WS Server Error]", err.message);
+  });
 
   function detachUserSocket(ws: WebSocket, userId: string | null) {
     if (!userId) return;
@@ -117,6 +140,17 @@ export function attachWebSocketServer(httpServer: HttpServer) {
     };
     clients.set(ws, meta);
 
+    ws.on("error", (err) => {
+      console.warn("[WS Client Error]", err.message);
+      detachUserSocket(ws, meta.userId);
+      clients.delete(ws);
+      try {
+        ws.terminate();
+      } catch {
+        // Socket already closing/closed.
+      }
+    });
+
     ws.on("pong", () => {
       meta.isAlive = true;
     });
@@ -124,11 +158,23 @@ export function attachWebSocketServer(httpServer: HttpServer) {
     // Authenticate initial connection if `?token=` query param is supplied.
     const urlObj = new URL(req.url ?? "/ws", "http://localhost");
     const queryToken = urlObj.searchParams.get("token");
+    // Monotonic token so a slower async verification can never overwrite a
+    // newer auth/logout message sent on the same socket.
+    let authVersion = 0;
+    let authWindowStart = Date.now();
+    let authAttempts = 0;
+    const MAX_AUTH_ATTEMPTS_PER_WINDOW = 30;
+    const AUTH_WINDOW_MS = 10_000;
 
     void (async () => {
       if (queryToken) {
+        const version = ++authVersion;
         const verifiedUserId = await resolveUserIdFromToken(queryToken);
-        if (verifiedUserId && clients.has(ws)) {
+        if (
+          version === authVersion &&
+          verifiedUserId &&
+          clients.has(ws)
+        ) {
           meta.userId = verifiedUserId;
           meta.channels.add("orders");
           meta.channels.add("portfolio");
@@ -149,17 +195,24 @@ export function attachWebSocketServer(httpServer: HttpServer) {
       } catch (err) {
         console.error("[WS Snapshot Error]", err);
       }
-    })();
+    })().catch((err) => {
+      console.error("[WS Connection Handler Error]", err);
+    });
 
     ws.on("message", (raw) => {
       void (async () => {
-        let msg: IncomingWsMessage;
+        let parsed: unknown;
         try {
-          msg = JSON.parse(raw.toString()) as IncomingWsMessage;
+          parsed = JSON.parse(raw.toString());
         } catch {
           safeSend(ws, { type: "error", message: "Invalid JSON payload." });
           return;
         }
+        if (!isRecord(parsed)) {
+          safeSend(ws, { type: "error", message: "Invalid payload." });
+          return;
+        }
+        const msg = parsed as IncomingWsMessage;
 
         if (msg.type === "ping") {
           safeSend(ws, { type: "pong", timestamp: new Date().toISOString() });
@@ -167,6 +220,20 @@ export function attachWebSocketServer(httpServer: HttpServer) {
         }
 
         if (msg.type === "auth") {
+          const nowMs = Date.now();
+          if (nowMs - authWindowStart >= AUTH_WINDOW_MS) {
+            authWindowStart = nowMs;
+            authAttempts = 0;
+          }
+          authAttempts += 1;
+          if (authAttempts > MAX_AUTH_ATTEMPTS_PER_WINDOW) {
+            safeSend(ws, {
+              type: "error",
+              message: "Too many authentication attempts.",
+            });
+            return;
+          }
+          const version = ++authVersion;
           if (!msg.token) {
             detachUserSocket(ws, meta.userId);
             meta.userId = null;
@@ -177,6 +244,9 @@ export function attachWebSocketServer(httpServer: HttpServer) {
           }
 
           const verifiedUserId = await resolveUserIdFromToken(msg.token);
+          if (version !== authVersion || !clients.has(ws)) {
+            return;
+          }
           if (!verifiedUserId) {
             safeSend(ws, {
               type: "auth:error",
@@ -229,7 +299,13 @@ export function attachWebSocketServer(httpServer: HttpServer) {
             channels: Array.from(meta.channels),
           });
         }
-      })();
+      })().catch((err) => {
+        console.warn(
+          "[WS Message Handler Error]",
+          err instanceof Error ? err.message : String(err)
+        );
+        safeSend(ws, { type: "error", message: "Unable to process message." });
+      });
     });
 
     ws.on("close", () => {
@@ -246,8 +322,19 @@ export function attachWebSocketServer(httpServer: HttpServer) {
         ws.terminate();
         continue;
       }
+      if (ws.readyState !== WebSocket.OPEN) {
+        clients.delete(ws);
+        ws.terminate();
+        continue;
+      }
       meta.isAlive = false;
-      ws.ping();
+      try {
+        ws.ping();
+      } catch {
+        detachUserSocket(ws, meta.userId);
+        clients.delete(ws);
+        ws.terminate();
+      }
     }
   }, 30_000);
 
