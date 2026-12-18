@@ -17,6 +17,16 @@ import {
 } from "../src/utils/jwt";
 import { createOpaqueToken, hashOpaqueToken } from "../src/utils/tokens";
 import { passwordSchema } from "../src/utils/passwordPolicy";
+import {
+  formatPkrValue,
+  parsePositiveCurrencyAmount,
+  round2,
+} from "../src/utils/currency";
+import { buildPagination, getPaginationBounds } from "../src/utils/pagination";
+import {
+  getDayBucketUtc,
+  getFifteenMinuteBucketUtc,
+} from "../src/utils/dateBuckets";
 
 describe("Trading Engine Unit Tests", () => {
   it("always executes MARKET orders immediately regardless of side", () => {
@@ -318,5 +328,53 @@ describe("Password Policy Unit Tests", () => {
         assert.match(result.error.issues[0]?.message ?? "", expected);
       }
     }
+  });
+});
+
+describe("Currency, Pagination & Date Bucket Utilities", () => {
+  it("validates positive PKR currency amounts and rejects excess decimals or bounds", () => {
+    assert.equal(round2(10.005), 10.01);
+    assert.equal(formatPkrValue(1250.5), "1,250.50");
+    assert.equal(parsePositiveCurrencyAmount(250.45).toString(), "250.45");
+    assert.throws(
+      () => parsePositiveCurrencyAmount(0),
+      (err: unknown) => err instanceof AppError && err.statusCode === 400
+    );
+    assert.throws(
+      () => parsePositiveCurrencyAmount(10.123),
+      (err: unknown) => err instanceof AppError && err.statusCode === 400
+    );
+    assert.throws(
+      () => parsePositiveCurrencyAmount(500, { maxAmount: 100 }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 400
+    );
+  });
+
+  it("computes pagination offsets and metadata consistently", () => {
+    assert.deepEqual(getPaginationBounds(3, 15), { skip: 30, take: 15 });
+    assert.deepEqual(buildPagination(1, 20, 0), {
+      page: 1,
+      limit: 20,
+      total: 0,
+      totalPages: 1,
+    });
+    assert.deepEqual(buildPagination(2, 15, 31), {
+      page: 2,
+      limit: 15,
+      total: 31,
+      totalPages: 3,
+    });
+  });
+
+  it("aligns UTC day and 15-minute buckets accurately", () => {
+    const sample = new Date("2026-12-18T14:23:45.678Z");
+    assert.equal(
+      getDayBucketUtc(sample).toISOString(),
+      "2026-12-18T00:00:00.000Z"
+    );
+    assert.equal(
+      getFifteenMinuteBucketUtc(sample).toISOString(),
+      "2026-12-18T14:15:00.000Z"
+    );
   });
 });

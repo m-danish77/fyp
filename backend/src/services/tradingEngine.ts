@@ -11,6 +11,7 @@ import {
 import { prisma } from "../lib/prisma";
 import { INTERACTIVE_TRANSACTION_OPTIONS } from "../lib/transactionOptions";
 import { AppError } from "../utils/errors";
+import { buildPagination, getPaginationBounds } from "../utils/pagination";
 import { applyAccountMutation, LockedAccountRow } from "./walletService";
 
 export type OrderWithStock = Order & {
@@ -244,7 +245,7 @@ export async function executeOrderInTransaction(
     },
   });
 
-  await applyAccountMutation(tx, {
+  const mutation = await applyAccountMutation(tx, {
     userId: order.userId,
     type:
       order.side === OrderSide.BUY
@@ -307,10 +308,9 @@ export async function executeOrderInTransaction(
     },
   });
 
-  const accountBalance =
-    order.side === OrderSide.BUY
-      ? new Prisma.Decimal(lockedAccount.balance).minus(totalAmountDecimal)
-      : new Prisma.Decimal(lockedAccount.balance).plus(totalAmountDecimal);
+  const accountBalance = new Prisma.Decimal(
+    mutation.account.balance.toFixed(2)
+  );
 
   const finalTrade = {
     ...trade,
@@ -398,10 +398,26 @@ export async function matchOpenLimitOrdersForStock(stockId: string) {
           return null;
         }
 
+        const currentMarket = await tx.marketSetting.findUnique({
+          where: { id: 1 },
+        });
+        if (currentMarket && !currentMarket.isMarketOpen) {
+          return null;
+        }
+
         const freshOrder = await tx.order.findUnique({
           where: { id: candidate.id },
           include: {
-            stock: { select: { currentPrice: true, isActive: true } },
+            stock: {
+              select: {
+                id: true,
+                symbol: true,
+                name: true,
+                sector: true,
+                currentPrice: true,
+                isActive: true,
+              },
+            },
           },
         });
 
@@ -425,7 +441,12 @@ export async function matchOpenLimitOrdersForStock(stockId: string) {
           return null;
         }
 
-        return executeOrderInTransaction(tx, freshOrder.id, lockedAccount);
+        return executeOrderInTransaction(
+          tx,
+          freshOrder.id,
+          lockedAccount,
+          freshOrder
+        );
       }, INTERACTIVE_TRANSACTION_OPTIONS);
 
       if (result) {
@@ -483,8 +504,7 @@ export async function listUserTrades(userId: string, options: ListTradesOptions)
         },
       },
       orderBy: { executedAt: "desc" },
-      skip: (page - 1) * limit,
-      take: limit,
+      ...getPaginationBounds(page, limit),
     }),
     prisma.trade.groupBy({
       by: ["side"],
@@ -520,12 +540,7 @@ export async function listUserTrades(userId: string, options: ListTradesOptions)
       totalBuyValue,
       totalSellValue,
     },
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-    },
+    pagination: buildPagination(page, limit, total),
   };
 }
 

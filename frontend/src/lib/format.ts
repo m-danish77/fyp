@@ -8,6 +8,22 @@ export function formatDateTimeShort(value: string): string {
   });
 }
 
+/** Formats a signed PKR amount with an explicit + / - prefix. */
+export function formatSignedPKR(value: number): string {
+  const prefix = value > 0 ? "+" : value < 0 ? "-" : "";
+  return `${prefix}Rs. ${Math.abs(value).toLocaleString("en-PK", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/** Returns Tailwind text tone classes for positive, negative, or flat values. */
+export function getSignedToneClass(value: number): string {
+  if (value > 0) return "text-emerald-600";
+  if (value < 0) return "text-rose-600";
+  return "text-slate-500";
+}
+
 /**
  * Compact volume display shared by market cards, detail pages and watchlists.
  * Keeps two decimals for K/M/B buckets and falls back to a localized integer.

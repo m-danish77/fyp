@@ -9,10 +9,16 @@ import {
 import {
   buildSimulatedCandles,
   CHART_TIMEFRAMES,
+  getAxisLabel,
   isCurrentCandleBucket,
 } from "../src/lib/chart.ts";
 import { ApiError, apiFetch } from "../src/lib/api.ts";
-import { formatVolume, getChangeDirection } from "../src/lib/format.ts";
+import {
+  formatSignedPKR,
+  formatVolume,
+  getChangeDirection,
+  getSignedToneClass,
+} from "../src/lib/format.ts";
 import {
   getPasswordValidationError,
   isPasswordValid,
@@ -51,6 +57,20 @@ describe("Frontend Currency & Market Helpers", () => {
     assert.equal(getChangeDirection(-0.01), "down");
     assert.equal(getChangeDirection(0), "flat");
     assert.equal(getChangeDirection(Number.NaN), "flat");
+  });
+
+  it("formats signed PKR values and tone classes", () => {
+    assert.equal(formatSignedPKR(250.5), "+Rs. 250.50");
+    assert.equal(formatSignedPKR(-1200), "-Rs. 1,200.00");
+    assert.equal(formatSignedPKR(0), "Rs. 0.00");
+    assert.equal(getSignedToneClass(1), "text-emerald-600");
+    assert.equal(getSignedToneClass(-1), "text-rose-600");
+    assert.equal(getSignedToneClass(0), "text-slate-500");
+  });
+
+  it("formats hourly chart axis labels with time of day", () => {
+    const label1h = getAxisLabel("2026-12-18T14:00:00.000Z", "1h");
+    assert.match(label1h, /\d{2}:\d{2}/);
   });
 
   it("only treats the live candle bucket as current", () => {

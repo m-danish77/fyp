@@ -170,16 +170,19 @@ export function attachWebSocketServer(httpServer: HttpServer) {
       if (queryToken) {
         const version = ++authVersion;
         const verifiedUserId = await resolveUserIdFromToken(queryToken);
-        if (
-          version === authVersion &&
-          verifiedUserId &&
-          clients.has(ws)
-        ) {
-          meta.userId = verifiedUserId;
-          meta.channels.add("orders");
-          meta.channels.add("portfolio");
-          attachUserSocket(ws, verifiedUserId);
-          safeSend(ws, { type: "auth:ok", userId: verifiedUserId });
+        if (version === authVersion && clients.has(ws)) {
+          if (verifiedUserId) {
+            meta.userId = verifiedUserId;
+            meta.channels.add("orders");
+            meta.channels.add("portfolio");
+            attachUserSocket(ws, verifiedUserId);
+            safeSend(ws, { type: "auth:ok", userId: verifiedUserId });
+          } else {
+            safeSend(ws, {
+              type: "auth:error",
+              message: "Invalid or expired authentication token.",
+            });
+          }
         }
       }
 
@@ -337,6 +340,7 @@ export function attachWebSocketServer(httpServer: HttpServer) {
       }
     }
   }, 30_000);
+  heartbeatInterval.unref();
 
   return {
     close: () =>

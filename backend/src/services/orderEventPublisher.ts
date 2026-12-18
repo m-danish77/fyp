@@ -1,5 +1,9 @@
 import { prisma } from "../lib/prisma";
-import { computeBuyingPower, formatOrderDto, serializeBuyingPower } from "./orderService";
+import {
+  computeBuyingPower,
+  formatOrderDto,
+  serializeBuyingPower,
+} from "./orderService";
 import { getPortfolioSummary } from "./portfolioService";
 import { realtimeBus } from "./realtimeEvents";
 import type { formatTradeDto } from "./tradingEngine";
@@ -9,6 +13,14 @@ export interface LimitMatchBatchResult {
   rejectedOrderIds: string[];
 }
 
+const ORDER_STOCK_SELECT = {
+  id: true,
+  symbol: true,
+  name: true,
+  sector: true,
+  currentPrice: true,
+} as const;
+
 /**
  * Emits user-scoped `order:updated` and `portfolio:updated` WebSocket/PubSub events
  * for both newly matched LIMIT trades and any resting LIMIT orders rejected during matching.
@@ -17,67 +29,73 @@ export async function broadcastLimitMatchEvents(
   matchResult: LimitMatchBatchResult,
   timestampIso: string = new Date().toISOString()
 ): Promise<void> {
+  const orderIds = Array.from(
+    new Set([
+      ...matchResult.trades.map((trade) => trade.orderId),
+      ...matchResult.rejectedOrderIds,
+    ])
+  );
+  if (orderIds.length === 0) return;
+
+  const orderRows = await prisma.order.findMany({
+    where: { id: { in: orderIds } },
+    include: { stock: { select: ORDER_STOCK_SELECT } },
+  });
+  const ordersById = new Map(orderRows.map((row) => [row.id, row]));
+
   const affectedUsers = new Set<string>();
-  const buyingPowerByUser = new Map<
-    string,
-    ReturnType<typeof serializeBuyingPower>
-  >();
-
-  const stockSelect = {
-    id: true,
-    symbol: true,
-    name: true,
-    sector: true,
-    currentPrice: true,
-  } as const;
-
-  async function getBuyingPower(userId: string) {
-    const cached = buyingPowerByUser.get(userId);
-    if (cached) return cached;
-    const bp = await computeBuyingPower(prisma, userId);
-    const serialized = serializeBuyingPower(bp);
-    buyingPowerByUser.set(userId, serialized);
-    return serialized;
+  for (const order of orderRows) {
+    affectedUsers.add(order.userId);
   }
+  if (affectedUsers.size === 0) return;
+
+  const userList = Array.from(affectedUsers);
+  const [buyingPowers, portfolios] = await Promise.all([
+    Promise.all(
+      userList.map(async (userId) => {
+        const bp = await computeBuyingPower(prisma, userId);
+        return [userId, serializeBuyingPower(bp)] as const;
+      })
+    ),
+    Promise.all(
+      userList.map(async (userId) => {
+        const portfolio = await getPortfolioSummary(userId);
+        return [userId, portfolio] as const;
+      })
+    ),
+  ]);
+
+  const buyingPowerByUser = new Map(buyingPowers);
 
   for (const trade of matchResult.trades) {
-    const orderRow = await prisma.order.findUnique({
-      where: { id: trade.orderId },
-      include: { stock: { select: stockSelect } },
-    });
+    const orderRow = ordersById.get(trade.orderId);
     if (!orderRow) continue;
 
-    affectedUsers.add(orderRow.userId);
     realtimeBus.emitUserOrderUpdate({
       type: "order:updated",
       userId: orderRow.userId,
       order: formatOrderDto(orderRow),
       trade,
-      buyingPower: await getBuyingPower(orderRow.userId),
+      buyingPower: buyingPowerByUser.get(orderRow.userId),
       timestamp: timestampIso,
     });
   }
 
   for (const rejectedOrderId of matchResult.rejectedOrderIds) {
-    const orderRow = await prisma.order.findUnique({
-      where: { id: rejectedOrderId },
-      include: { stock: { select: stockSelect } },
-    });
+    const orderRow = ordersById.get(rejectedOrderId);
     if (!orderRow) continue;
 
-    affectedUsers.add(orderRow.userId);
     realtimeBus.emitUserOrderUpdate({
       type: "order:updated",
       userId: orderRow.userId,
       order: formatOrderDto(orderRow),
       trade: null,
-      buyingPower: await getBuyingPower(orderRow.userId),
+      buyingPower: buyingPowerByUser.get(orderRow.userId),
       timestamp: timestampIso,
     });
   }
 
-  for (const userId of affectedUsers) {
-    const portfolio = await getPortfolioSummary(userId);
+  for (const [userId, portfolio] of portfolios) {
     realtimeBus.emitUserPortfolioUpdate({
       type: "portfolio:updated",
       userId,

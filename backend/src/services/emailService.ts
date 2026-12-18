@@ -45,6 +45,15 @@ interface EmailLayoutOptions {
   footnote: string;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderEmailLayout({
   heading,
   body,
@@ -52,18 +61,19 @@ function renderEmailLayout({
   ctaUrl,
   footnote,
 }: EmailLayoutOptions): string {
+  const safeUrl = escapeHtml(ctaUrl);
   return `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
-      <h2 style="color: #0f172a;">${heading}</h2>
-      <p style="color: #475569;">${body}</p>
+      <h2 style="color: #0f172a;">${escapeHtml(heading)}</h2>
+      <p style="color: #475569;">${escapeHtml(body)}</p>
       <div style="text-align: center; margin: 30px 0;">
-        <a href="${ctaUrl}" style="background-color: #2563eb; color: white; padding: 12px 30px; text-decoration: none; border-radius: 6px; font-weight: bold;">
-          ${ctaLabel}
+        <a href="${safeUrl}" style="background-color: #2563eb; color: white; padding: 12px 30px; text-decoration: none; border-radius: 6px; font-weight: bold;">
+          ${escapeHtml(ctaLabel)}
         </a>
       </div>
       <p style="color: #64748b; font-size: 14px;">Or copy this link into your browser:</p>
-      <p style="color: #64748b; font-size: 14px; word-break: break-all;">${ctaUrl}</p>
-      <p style="color: #94a3b8; font-size: 12px; margin-top: 20px;">${footnote}</p>
+      <p style="color: #64748b; font-size: 14px; word-break: break-all;">${safeUrl}</p>
+      <p style="color: #94a3b8; font-size: 12px; margin-top: 20px;">${escapeHtml(footnote)}</p>
       <p style="color: #94a3b8; font-size: 12px;">
         If you do not see this email in your inbox, please check your spam or junk folder.
       </p>

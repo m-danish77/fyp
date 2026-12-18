@@ -137,6 +137,12 @@ export function AppNavbar() {
     }
 
     loadHeaderMarket();
+    if (connectionState === "connected") {
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const intervalId = window.setInterval(loadHeaderMarket, 30_000);
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
@@ -152,7 +158,7 @@ export function AppNavbar() {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", loadHeaderMarket);
     };
-  }, []);
+  }, [connectionState]);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;

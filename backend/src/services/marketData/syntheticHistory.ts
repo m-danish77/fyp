@@ -1,28 +1,20 @@
+import { round2 } from "../../utils/currency";
+import { getDayBucketUtc } from "../../utils/dateBuckets";
 import { HISTORY_RANGE_CONFIG } from "./historyRange";
 import type { HistoryRange, MarketQuote, PriceCandleDTO } from "./types";
 
 const AVERAGE_SESSION_MS = 5.5 * 60 * 60 * 1000;
 
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-function startOfDayUtc(date: Date): Date {
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
-  );
-}
-
 /** Monday 00:00 UTC, used for weekly candles. */
 function startOfWeekUtc(date: Date): Date {
-  const day = startOfDayUtc(date);
+  const day = getDayBucketUtc(date);
   const offset = (day.getUTCDay() + 6) % 7;
   return new Date(day.getTime() - offset * 24 * 60 * 60 * 1000);
 }
 
 function alignEnd(now: Date, range: HistoryRange, intervalMs: number): Date {
   if (range === "1Y") return startOfWeekUtc(now);
-  if (range === "1W" || range === "1M") return startOfDayUtc(now);
+  if (range === "1W" || range === "1M") return getDayBucketUtc(now);
   return new Date(Math.floor(now.getTime() / intervalMs) * intervalMs);
 }
 

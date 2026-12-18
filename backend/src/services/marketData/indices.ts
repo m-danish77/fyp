@@ -1,9 +1,6 @@
 import { SAMPLE_INDICES } from "../../data/sampleStocks";
+import { round2 } from "../../utils/currency";
 import type { MarketIndexQuote, MarketQuote } from "./types";
-
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
 
 export function buildSimulatedIndices(
   quotes: MarketQuote[]

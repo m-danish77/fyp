@@ -131,17 +131,19 @@ export function getAxisLabel(iso: string, timeframe: ChartTimeframe): string {
     });
   }
 
-  if (timeframe === "1W" || timeframe === "1M") {
+  if (timeframe === "1W" || timeframe === "1M" || timeframe === "4h") {
     return date.toLocaleDateString("en-PK", {
       month: "short",
       day: "numeric",
     });
   }
 
-  if (timeframe === "1h" || timeframe === "4h") {
-    return date.toLocaleDateString("en-PK", {
+  if (timeframe === "1h") {
+    return date.toLocaleString("en-PK", {
       month: "short",
       day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
     });
   }
 

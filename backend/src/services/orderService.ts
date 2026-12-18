@@ -8,7 +8,12 @@ import {
 } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { INTERACTIVE_TRANSACTION_OPTIONS } from "../lib/transactionOptions";
+import {
+  formatPkrValue,
+  parsePositiveCurrencyAmount,
+} from "../utils/currency";
 import { AppError } from "../utils/errors";
+import { buildPagination, getPaginationBounds } from "../utils/pagination";
 import { marketDataService } from "./marketData";
 import {
   executeOrderInTransaction,
@@ -50,39 +55,18 @@ type OrderWithStock = Order & {
   stock: Pick<Stock, "id" | "symbol" | "name" | "sector" | "currentPrice">;
 };
 
-function toDecimal2(value: number, label: string, max: number): Prisma.Decimal {
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new AppError(`${label} must be greater than zero.`, 400);
-  }
-
-  const rounded = Math.round(value * 100) / 100;
-  if (Math.abs(value - rounded) > 1e-6) {
-    throw new AppError(`${label} can have at most 2 decimal places.`, 400);
-  }
-
-  if (rounded > max) {
-    throw new AppError(
-      `${label} cannot exceed Rs. ${max.toLocaleString("en-PK")}.`,
-      400
-    );
-  }
-
-  return new Prisma.Decimal(rounded.toFixed(2));
-}
-
-function formatPKRValue(value: Prisma.Decimal | number): string {
-  return Number(value).toLocaleString("en-PK", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
 export function formatOrderDto(order: OrderWithStock) {
   const remainingQuantity = Math.max(order.quantity - order.filledQuantity, 0);
-  const unitPrice = order.limitPrice
-    ? Number(order.limitPrice)
-    : Number(order.stock.currentPrice);
-  const estimatedValue = Number((unitPrice * order.quantity).toFixed(2));
+  const averageFillPrice =
+    order.averageFillPrice !== null ? Number(order.averageFillPrice) : null;
+  const limitPrice = order.limitPrice !== null ? Number(order.limitPrice) : null;
+  const currentMarketPrice = Number(order.stock.currentPrice);
+  const estimatedValue =
+    order.status === OrderStatus.FILLED &&
+    averageFillPrice !== null &&
+    order.filledQuantity > 0
+      ? Number((averageFillPrice * order.filledQuantity).toFixed(2))
+      : Number(((limitPrice ?? currentMarketPrice) * order.quantity).toFixed(2));
 
   return {
     id: order.id,
@@ -94,10 +78,9 @@ export function formatOrderDto(order: OrderWithStock) {
     quantity: order.quantity,
     filledQuantity: order.filledQuantity,
     remainingQuantity,
-    limitPrice: order.limitPrice !== null ? Number(order.limitPrice) : null,
-    currentMarketPrice: Number(order.stock.currentPrice),
-    averageFillPrice:
-      order.averageFillPrice !== null ? Number(order.averageFillPrice) : null,
+    limitPrice,
+    currentMarketPrice,
+    averageFillPrice,
     estimatedValue,
     status: order.status,
     rejectionReason: order.rejectionReason,
@@ -224,11 +207,10 @@ export async function placeOrder(userId: string, input: CreateOrderInput) {
     if (input.limitPrice === undefined || input.limitPrice === null) {
       throw new AppError("Limit price is required for LIMIT orders.", 400);
     }
-    limitPriceDecimal = toDecimal2(
-      input.limitPrice,
-      "Limit price",
-      MAX_LIMIT_PRICE_PKR
-    );
+    limitPriceDecimal = parsePositiveCurrencyAmount(input.limitPrice, {
+      label: "Limit price",
+      maxAmount: MAX_LIMIT_PRICE_PKR,
+    });
   }
 
   return prisma.$transaction(async (tx) => {
@@ -270,9 +252,9 @@ export async function placeOrder(userId: string, input: CreateOrderInput) {
       const bp = await computeBuyingPower(tx, userId, accountBalance);
       if (bp.availableBuyingPower.lessThan(estimatedOrderTotal)) {
         throw new AppError(
-          `Insufficient available buying power. Required: Rs. ${formatPKRValue(
+          `Insufficient available buying power. Required: Rs. ${formatPkrValue(
             estimatedOrderTotal
-          )}, available: Rs. ${formatPKRValue(bp.availableBuyingPower)}.`,
+          )}, available: Rs. ${formatPkrValue(bp.availableBuyingPower)}.`,
           400
         );
       }
@@ -376,8 +358,7 @@ export async function listUserOrders(userId: string, options: ListOrdersOptions)
         },
       },
       orderBy: { createdAt: "desc" },
-      skip: (page - 1) * limit,
-      take: limit,
+      ...getPaginationBounds(page, limit),
     }),
     computeBuyingPower(prisma, userId),
   ]);
@@ -385,12 +366,7 @@ export async function listUserOrders(userId: string, options: ListOrdersOptions)
   return {
     orders: rows.map(formatOrderDto),
     buyingPower: serializeBuyingPower(buyingPower),
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-    },
+    pagination: buildPagination(page, limit, total),
   };
 }
 
@@ -544,6 +520,35 @@ function getPriceTickStep(price: number): number {
   return 1.0;
 }
 
+function buildOrderBookSide(
+  userLevels: Map<number, { qty: number; userCount: number }>,
+  simulatedLevels: Map<number, number>,
+  sortDescending: boolean
+): OrderBookLevel[] {
+  const prices = Array.from(
+    new Set<number>([...userLevels.keys(), ...simulatedLevels.keys()])
+  ).sort((a, b) => (sortDescending ? b - a : a - b));
+
+  return prices.slice(0, 6).map((price) => {
+    const userEntry = userLevels.get(price);
+    const simQty = simulatedLevels.get(price) ?? 0;
+    const userQty = userEntry?.qty ?? 0;
+    const userCount = userEntry?.userCount ?? 0;
+    return {
+      price,
+      quantity: userQty + simQty,
+      ordersCount: userCount + (simQty > 0 ? 1 : 0),
+      userOrdersCount: userCount,
+      source:
+        userQty > 0 && simQty > 0
+          ? "MIXED"
+          : userQty > 0
+          ? "LIMIT_BOOK"
+          : "SIMULATED_DEPTH",
+    };
+  });
+}
+
 /**
  * Builds a simplified 6-level Bid/Ask order book combining resting OPEN/PARTIAL
  * user LIMIT orders in PostgreSQL with simulated market-maker liquidity around
@@ -599,58 +604,8 @@ export async function getStockOrderBook(symbol: string) {
     simulatedAsks.set(askPrice, baseSize + level * 110);
   }
 
-  const allBidPrices = new Set<number>([
-    ...bidMap.keys(),
-    ...simulatedBids.keys(),
-  ]);
-  const allAskPrices = new Set<number>([
-    ...askMap.keys(),
-    ...simulatedAsks.keys(),
-  ]);
-
-  const bids: OrderBookLevel[] = Array.from(allBidPrices)
-    .sort((a, b) => b - a)
-    .slice(0, 6)
-    .map((price) => {
-      const userEntry = bidMap.get(price);
-      const simQty = simulatedBids.get(price) ?? 0;
-      const userQty = userEntry?.qty ?? 0;
-      const userCount = userEntry?.userCount ?? 0;
-      return {
-        price,
-        quantity: userQty + simQty,
-        ordersCount: userCount + (simQty > 0 ? 1 : 0),
-        userOrdersCount: userCount,
-        source:
-          userQty > 0 && simQty > 0
-            ? "MIXED"
-            : userQty > 0
-            ? "LIMIT_BOOK"
-            : "SIMULATED_DEPTH",
-      };
-    });
-
-  const asks: OrderBookLevel[] = Array.from(allAskPrices)
-    .sort((a, b) => a - b)
-    .slice(0, 6)
-    .map((price) => {
-      const userEntry = askMap.get(price);
-      const simQty = simulatedAsks.get(price) ?? 0;
-      const userQty = userEntry?.qty ?? 0;
-      const userCount = userEntry?.userCount ?? 0;
-      return {
-        price,
-        quantity: userQty + simQty,
-        ordersCount: userCount + (simQty > 0 ? 1 : 0),
-        userOrdersCount: userCount,
-        source:
-          userQty > 0 && simQty > 0
-            ? "MIXED"
-            : userQty > 0
-            ? "LIMIT_BOOK"
-            : "SIMULATED_DEPTH",
-      };
-    });
+  const bids = buildOrderBookSide(bidMap, simulatedBids, true);
+  const asks = buildOrderBookSide(askMap, simulatedAsks, false);
 
   const bestBid = bids[0]?.price ?? quote.price;
   const bestAsk = asks[0]?.price ?? quote.price;

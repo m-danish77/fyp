@@ -8,7 +8,10 @@ import {
 } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { invalidateCachedUser } from "../lib/userCache";
+import { toDecimal2 } from "../utils/currency";
+import { getDayBucketUtc } from "../utils/dateBuckets";
 import { AppError } from "../utils/errors";
+import { buildPagination, getPaginationBounds } from "../utils/pagination";
 import { invalidateMarketCache } from "./marketCache";
 import { formatStockQuote, marketDataService } from "./marketData";
 import { buildSimulatedIndices } from "./marketData/indices";
@@ -78,14 +81,58 @@ export interface UpdateAdminStockInput {
   isActive?: boolean;
 }
 
-function getDayBucketUtc(date: Date): Date {
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
-  );
+const ADMIN_USER_SELECT = {
+  id: true,
+  email: true,
+  fullName: true,
+  role: true,
+  isActive: true,
+  createdAt: true,
+  account: {
+    select: {
+      balance: true,
+      currency: true,
+    },
+  },
+  _count: {
+    select: {
+      orders: true,
+      trades: true,
+      holdings: true,
+    },
+  },
+} as const;
+
+type AdminUserRow = Prisma.UserGetPayload<{ select: typeof ADMIN_USER_SELECT }>;
+
+function formatAdminUserDto(u: AdminUserRow) {
+  return {
+    id: u.id,
+    email: u.email,
+    fullName: u.fullName,
+    role: u.role,
+    isActive: u.isActive,
+    createdAt: u.createdAt.toISOString(),
+    balance: Number(u.account?.balance ?? 0),
+    currency: u.account?.currency ?? "PKR",
+    ordersCount: u._count.orders,
+    tradesCount: u._count.trades,
+    holdingsCount: u._count.holdings,
+  };
 }
 
-function toDecimal2(value: number): Prisma.Decimal {
-  return new Prisma.Decimal((Math.round(value * 100) / 100).toFixed(2));
+function buildUserStockSearchFilter(search?: string) {
+  const trimmedSearch = search?.trim();
+  if (!trimmedSearch) return undefined;
+  return [
+    { user: { email: { contains: trimmedSearch, mode: "insensitive" as const } } },
+    {
+      user: {
+        fullName: { contains: trimmedSearch, mode: "insensitive" as const },
+      },
+    },
+    { stock: { symbol: { contains: trimmedSearch, mode: "insensitive" as const } } },
+  ];
 }
 
 async function broadcastCurrentMarketSnapshot() {
@@ -209,53 +256,15 @@ export async function listAdminUsers(options: AdminUsersQuery) {
     prisma.user.count({ where }),
     prisma.user.findMany({
       where,
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        role: true,
-        isActive: true,
-        createdAt: true,
-        account: {
-          select: {
-            balance: true,
-            currency: true,
-          },
-        },
-        _count: {
-          select: {
-            orders: true,
-            trades: true,
-            holdings: true,
-          },
-        },
-      },
+      select: ADMIN_USER_SELECT,
       orderBy: { createdAt: "desc" },
-      skip: (page - 1) * limit,
-      take: limit,
+      ...getPaginationBounds(page, limit),
     }),
   ]);
 
   return {
-    users: rows.map((u) => ({
-      id: u.id,
-      email: u.email,
-      fullName: u.fullName,
-      role: u.role,
-      isActive: u.isActive,
-      createdAt: u.createdAt.toISOString(),
-      balance: Number(u.account?.balance ?? 0),
-      currency: u.account?.currency ?? "PKR",
-      ordersCount: u._count.orders,
-      tradesCount: u._count.trades,
-      holdingsCount: u._count.holdings,
-    })),
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-    },
+    users: rows.map(formatAdminUserDto),
+    pagination: buildPagination(page, limit, total),
   };
 }
 
@@ -298,45 +307,13 @@ export async function updateAdminUser(
       ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       ...(input.role !== undefined ? { role: input.role } : {}),
     },
-    select: {
-      id: true,
-      email: true,
-      fullName: true,
-      role: true,
-      isActive: true,
-      createdAt: true,
-      account: {
-        select: {
-          balance: true,
-          currency: true,
-        },
-      },
-      _count: {
-        select: {
-          orders: true,
-          trades: true,
-          holdings: true,
-        },
-      },
-    },
+    select: ADMIN_USER_SELECT,
   });
 
   invalidateCachedUser(targetUserId);
 
   return {
-    user: {
-      id: updated.id,
-      email: updated.email,
-      fullName: updated.fullName,
-      role: updated.role,
-      isActive: updated.isActive,
-      createdAt: updated.createdAt.toISOString(),
-      balance: Number(updated.account?.balance ?? 0),
-      currency: updated.account?.currency ?? "PKR",
-      ordersCount: updated._count.orders,
-      tradesCount: updated._count.trades,
-      holdingsCount: updated._count.holdings,
-    },
+    user: formatAdminUserDto(updated),
   };
 }
 
@@ -533,16 +510,23 @@ export async function updateAdminStock(
   await invalidateMarketCache([updated.symbol]);
 
   let matchedOrdersCount = 0;
+  let finalStock = updated;
   if (input.currentPrice !== undefined && updated.isActive) {
     const matchRes = await matchOpenLimitOrdersForStock(updated.id);
     matchedOrdersCount = matchRes.matchedCount;
     await broadcastLimitMatchEvents(matchRes);
+    if (matchedOrdersCount > 0) {
+      finalStock =
+        (await prisma.stock.findUnique({ where: { id: updated.id } })) ??
+        updated;
+      await invalidateMarketCache([finalStock.symbol]);
+    }
   }
 
   await broadcastCurrentMarketSnapshot();
 
   return {
-    stock: formatStockQuote(updated),
+    stock: formatStockQuote(finalStock),
     matchedOrdersCount,
   };
 }
@@ -592,25 +576,13 @@ export async function updateMarketStatus(input: {
 export async function listAdminOrders(options: AdminOrdersQuery) {
   const { page, limit, status, side, symbol, search } = options;
   const normalizedSymbol = symbol?.trim().toUpperCase();
-  const trimmedSearch = search?.trim();
+  const searchOr = buildUserStockSearchFilter(search);
 
   const where: Prisma.OrderWhereInput = {
     ...(status ? { status } : {}),
     ...(side ? { side } : {}),
     ...(normalizedSymbol ? { stock: { symbol: normalizedSymbol } } : {}),
-    ...(trimmedSearch
-      ? {
-          OR: [
-            { user: { email: { contains: trimmedSearch, mode: "insensitive" } } },
-            {
-              user: {
-                fullName: { contains: trimmedSearch, mode: "insensitive" },
-              },
-            },
-            { stock: { symbol: { contains: trimmedSearch, mode: "insensitive" } } },
-          ],
-        }
-      : {}),
+    ...(searchOr ? { OR: searchOr } : {}),
   };
 
   const [total, rows] = await Promise.all([
@@ -632,8 +604,7 @@ export async function listAdminOrders(options: AdminOrdersQuery) {
         },
       },
       orderBy: { createdAt: "desc" },
-      skip: (page - 1) * limit,
-      take: limit,
+      ...getPaginationBounds(page, limit),
     }),
   ]);
 
@@ -642,12 +613,7 @@ export async function listAdminOrders(options: AdminOrdersQuery) {
       ...formatOrderDto(row),
       user: row.user,
     })),
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-    },
+    pagination: buildPagination(page, limit, total),
   };
 }
 
@@ -694,24 +660,12 @@ export async function cancelAdminOrder(orderId: string) {
 export async function listAdminTrades(options: AdminTradesQuery) {
   const { page, limit, side, symbol, search } = options;
   const normalizedSymbol = symbol?.trim().toUpperCase();
-  const trimmedSearch = search?.trim();
+  const searchOr = buildUserStockSearchFilter(search);
 
   const where: Prisma.TradeWhereInput = {
     ...(side ? { side } : {}),
     ...(normalizedSymbol ? { stock: { symbol: normalizedSymbol } } : {}),
-    ...(trimmedSearch
-      ? {
-          OR: [
-            { user: { email: { contains: trimmedSearch, mode: "insensitive" } } },
-            {
-              user: {
-                fullName: { contains: trimmedSearch, mode: "insensitive" },
-              },
-            },
-            { stock: { symbol: { contains: trimmedSearch, mode: "insensitive" } } },
-          ],
-        }
-      : {}),
+    ...(searchOr ? { OR: searchOr } : {}),
   };
 
   const [total, rows] = await Promise.all([
@@ -730,8 +684,7 @@ export async function listAdminTrades(options: AdminTradesQuery) {
         },
       },
       orderBy: { executedAt: "desc" },
-      skip: (page - 1) * limit,
-      take: limit,
+      ...getPaginationBounds(page, limit),
     }),
   ]);
 
@@ -740,12 +693,7 @@ export async function listAdminTrades(options: AdminTradesQuery) {
       ...formatTradeDto(row),
       user: row.user,
     })),
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-    },
+    pagination: buildPagination(page, limit, total),
   };
 }
 
@@ -784,8 +732,7 @@ export async function listAdminTransactions(options: AdminTransactionsQuery) {
         },
       },
       orderBy: { createdAt: "desc" },
-      skip: (page - 1) * limit,
-      take: limit,
+      ...getPaginationBounds(page, limit),
     }),
   ]);
 
@@ -802,11 +749,6 @@ export async function listAdminTransactions(options: AdminTransactionsQuery) {
       description: tx.description,
       createdAt: tx.createdAt.toISOString(),
     })),
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-    },
+    pagination: buildPagination(page, limit, total),
   };
 }

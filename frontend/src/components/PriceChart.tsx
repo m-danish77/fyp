@@ -44,7 +44,8 @@ function formatAxisPrice(value: number) {
   });
 }
 
-function formatVolume(value: number) {
+function formatChartVolume(value: number) {
+  if (!Number.isFinite(value) || value <= 0) return "0";
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
@@ -169,9 +170,9 @@ export function PriceChart({
     [normalizedCandles]
   );
 
-  // A new symbol, timeframe or data length resets zoom/pan so the first view
-  // is always the full series.
-  const seriesKey = `${symbol}:${timeframe}:${total}`;
+  // A new symbol or timeframe resets zoom/pan so the first view shows the
+  // full series; live ticks extending the same series preserve the user's view.
+  const seriesKey = `${symbol}:${timeframe}`;
   const seriesKeyRef = useRef(seriesKey);
   useEffect(() => {
     if (seriesKeyRef.current === seriesKey) return;
@@ -260,13 +261,20 @@ export function PriceChart({
   const observedMin = Math.min(...lows);
   const observedMax = Math.max(...highs);
 
+  const safeReferencePrice =
+    referencePrice !== undefined &&
+    Number.isFinite(referencePrice) &&
+    referencePrice > 0
+      ? referencePrice
+      : undefined;
+
   const scaleMin = Math.min(
     observedMin,
-    referencePrice ?? Number.POSITIVE_INFINITY
+    safeReferencePrice ?? Number.POSITIVE_INFINITY
   );
   const scaleMax = Math.max(
     observedMax,
-    referencePrice ?? Number.NEGATIVE_INFINITY
+    safeReferencePrice ?? Number.NEGATIVE_INFINITY
   );
   const rawRange = scaleMax - scaleMin || Math.max(scaleMax * 0.01, 1);
   const paddedMin = scaleMin - rawRange * 0.08;
@@ -359,7 +367,7 @@ export function PriceChart({
 
   const maxVolume = Math.max(...visible.map((candle) => candle.volume), 1);
   const referenceY =
-    referencePrice !== undefined ? yPrice(referencePrice) : null;
+    safeReferencePrice !== undefined ? yPrice(safeReferencePrice) : null;
   const referenceVisible =
     referenceY !== null &&
     referenceY >= priceTop - 0.5 &&
@@ -763,7 +771,7 @@ export function PriceChart({
                 dominantBaseline="middle"
                 className="fill-slate-500 text-[8px]"
               >
-                Prev {formatAxisPrice(referencePrice ?? 0)}
+                Prev {formatAxisPrice(safeReferencePrice ?? 0)}
               </text>
             </g>
           )}
@@ -870,7 +878,7 @@ export function PriceChart({
                 y={volumeTop + 8}
                 className="fill-slate-400 text-[9px]"
               >
-                VOL {formatVolume(maxVolume)}
+                VOL {formatChartVolume(maxVolume)}
               </text>
             </g>
           )}
@@ -990,7 +998,7 @@ export function PriceChart({
                 {activeChangePercent.toFixed(2)}%)
               </span>
               <span className="text-slate-500">
-                {formatVolume(activeCandle.volume)}
+                {formatChartVolume(activeCandle.volume)}
               </span>
             </div>
           </div>
@@ -1045,13 +1053,13 @@ export function PriceChart({
               {activeChangePercent.toFixed(2)}%)
             </span>
             <span className="text-slate-500">
-              Vol {formatVolume(activeCandle.volume)}
+              Vol {formatChartVolume(activeCandle.volume)}
             </span>
           </>
         )}
         {showVolume && (
           <span className="text-slate-400">
-            Period vol {formatVolume(periodVolume)}
+            Period vol {formatChartVolume(periodVolume)}
           </span>
         )}
       </div>

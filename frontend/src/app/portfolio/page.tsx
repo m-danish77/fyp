@@ -8,19 +8,12 @@ import { useRealtime } from "@/context/RealtimeContext";
 import { formatPKR } from "@/data/mockDashboard";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { apiFetch } from "@/lib/api";
-import { formatDateTimeShort } from "@/lib/format";
+import {
+  formatDateTimeShort,
+  formatSignedPKR,
+  getSignedToneClass,
+} from "@/lib/format";
 import { TradeRecord, TradesListResponse } from "@/types/order";
-
-function formatSignedPKR(value: number): string {
-  const prefix = value > 0 ? "+" : value < 0 ? "-" : "";
-  return `${prefix}${formatPKR(Math.abs(value))}`;
-}
-
-function pnlTone(value: number): string {
-  if (value > 0) return "text-emerald-600";
-  if (value < 0) return "text-rose-600";
-  return "text-slate-500";
-}
 
 interface RecentTradesState {
   sessionKey: string;
@@ -308,7 +301,7 @@ export default function PortfolioPage() {
           </div>
           <div
             className={`mt-1 font-mono text-xs font-medium ${
-              hasSummary ? pnlTone(totalDayChange ?? 0) : "text-slate-400"
+              hasSummary ? getSignedToneClass(totalDayChange ?? 0) : "text-slate-400"
             }`}
           >
             Day: {showSignedPkr(totalDayChange)} (
@@ -322,14 +315,14 @@ export default function PortfolioPage() {
           </div>
           <div
             className={`mt-1 font-mono text-2xl font-bold ${
-              hasSummary ? pnlTone(totalUnrealizedPnl ?? 0) : "text-slate-400"
+              hasSummary ? getSignedToneClass(totalUnrealizedPnl ?? 0) : "text-slate-400"
             }`}
           >
             {showSignedPkr(totalUnrealizedPnl)}
           </div>
           <div
             className={`mt-1 font-mono text-xs font-medium ${
-              hasSummary ? pnlTone(totalUnrealizedPnl ?? 0) : "text-slate-400"
+              hasSummary ? getSignedToneClass(totalUnrealizedPnl ?? 0) : "text-slate-400"
             }`}
           >
             {showPercent(totalUnrealizedPnlPercent, { signed: true })} on active holdings
@@ -342,7 +335,7 @@ export default function PortfolioPage() {
           </div>
           <div
             className={`mt-1 font-mono text-2xl font-bold ${
-              hasSummary ? pnlTone(totalRealizedPnl ?? 0) : "text-slate-400"
+              hasSummary ? getSignedToneClass(totalRealizedPnl ?? 0) : "text-slate-400"
             }`}
           >
             {showSignedPkr(totalRealizedPnl)}
@@ -412,7 +405,7 @@ export default function PortfolioPage() {
                       </div>
                       <div className="shrink-0 text-right">
                         <div
-                          className={`font-mono text-sm font-semibold ${pnlTone(
+                          className={`font-mono text-sm font-semibold ${getSignedToneClass(
                             h.unrealizedPnl
                           )}`}
                         >
@@ -442,7 +435,7 @@ export default function PortfolioPage() {
                         <dt className="text-slate-400">LTP (Day)</dt>
                         <dd className="mt-0.5 font-mono text-slate-700">
                           {formatPKR(h.currentPrice)}{" "}
-                          <span className={pnlTone(h.dayChange)}>
+                          <span className={getSignedToneClass(h.dayChange)}>
                             ({h.dayChange > 0 ? "+" : ""}
                             {h.dayChangePercent.toFixed(2)}%)
                           </span>
@@ -514,7 +507,7 @@ export default function PortfolioPage() {
                             {formatPKR(h.currentPrice)}
                           </div>
                           <div
-                            className={`text-[11px] ${pnlTone(h.dayChange)}`}
+                            className={`text-[11px] ${getSignedToneClass(h.dayChange)}`}
                           >
                             {h.dayChange > 0 ? "+" : ""}
                             {h.dayChangePercent.toFixed(2)}%
@@ -527,7 +520,7 @@ export default function PortfolioPage() {
                           {formatPKR(h.currentValue)}
                         </td>
                         <td
-                          className={`px-4 py-3 text-right font-mono font-semibold ${pnlTone(
+                          className={`px-4 py-3 text-right font-mono font-semibold ${getSignedToneClass(
                             h.unrealizedPnl
                           )}`}
                         >

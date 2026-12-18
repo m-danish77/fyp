@@ -39,6 +39,17 @@ const STATUS_BADGE_CLASSES: Record<OrderStatus, string> = {
   REJECTED: "bg-rose-50 text-rose-700 border-rose-200",
 };
 
+function getOrderDisplayMetrics(order: OrderRecord) {
+  const canCancel = order.status === "OPEN" || order.status === "PENDING";
+  const displayPrice =
+    order.averageFillPrice ?? order.limitPrice ?? order.currentMarketPrice;
+  const displayValue =
+    order.averageFillPrice !== null && order.filledQuantity > 0
+      ? order.averageFillPrice * order.filledQuantity
+      : order.estimatedValue;
+  return { canCancel, displayPrice, displayValue };
+}
+
 type ActiveTab = "orders" | "trades";
 
 export default function OrdersPage() {
@@ -94,6 +105,11 @@ function OrdersContent() {
   const ordersAbortRef = useRef<AbortController | null>(null);
   const tradesAbortRef = useRef<AbortController | null>(null);
   const cancelRequestIdRef = useRef(0);
+  // Ignore any order event that already existed before this page mounted so
+  // navigating to /orders does not re-announce old executions or rejections.
+  const lastHandledOrderEventAtRef = useRef<number | undefined>(
+    lastOrderEvent?.receivedAtMs
+  );
 
   const loadOrders = useCallback(async () => {
     if (!token) return;
@@ -187,6 +203,13 @@ function OrdersContent() {
   useEffect(() => {
     if (!lastOrderEvent || !userId || !token) return;
     if (lastOrderEvent.userId && lastOrderEvent.userId !== userId) return;
+    if (
+      lastOrderEvent.receivedAtMs !== undefined &&
+      lastHandledOrderEventAtRef.current === lastOrderEvent.receivedAtMs
+    ) {
+      return;
+    }
+    lastHandledOrderEventAtRef.current = lastOrderEvent.receivedAtMs;
 
     const updatedOrder = lastOrderEvent.order;
     const trade = lastOrderEvent.trade;
@@ -521,16 +544,8 @@ function OrdersContent() {
               stay reachable without sideways scrolling through the wide table. */}
           <div className="space-y-3 lg:hidden">
             {orders.map((order) => {
-              const canCancel =
-                order.status === "OPEN" || order.status === "PENDING";
-              const displayPrice =
-                order.averageFillPrice ??
-                order.limitPrice ??
-                order.currentMarketPrice;
-              const displayValue =
-                order.averageFillPrice !== null && order.filledQuantity > 0
-                  ? order.averageFillPrice * order.filledQuantity
-                  : order.estimatedValue;
+              const { canCancel, displayPrice, displayValue } =
+                getOrderDisplayMetrics(order);
 
               return (
                 <article
@@ -629,17 +644,8 @@ function OrdersContent() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {orders.map((order) => {
-                    const canCancel =
-                      order.status === "OPEN" || order.status === "PENDING";
-                    const displayPrice =
-                      order.averageFillPrice ??
-                      order.limitPrice ??
-                      order.currentMarketPrice;
-                    const displayValue =
-                      order.averageFillPrice !== null &&
-                      order.filledQuantity > 0
-                        ? order.averageFillPrice * order.filledQuantity
-                        : order.estimatedValue;
+                    const { canCancel, displayPrice, displayValue } =
+                      getOrderDisplayMetrics(order);
 
                     return (
                       <tr key={order.id} className="hover:bg-slate-50/70">

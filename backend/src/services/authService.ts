@@ -151,7 +151,11 @@ export async function registerUser(input: RegisterInput) {
   });
 
   if (existing) {
-    throw new AppError("An account with this email already exists.", 409);
+    throw new AppError(
+      "An account with this email already exists.",
+      409,
+      "EMAIL_ALREADY_EXISTS"
+    );
   }
 
   if (env.nodeEnv === "production" && !isEmailConfigured()) {
@@ -173,10 +177,7 @@ export async function registerUser(input: RegisterInput) {
   } catch (error) {
     // Two concurrent registrations can pass the pre-check above; the unique
     // constraint is the real guard, so surface it as a normal conflict.
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
-    ) {
+    if (isUniqueConstraintError(error)) {
       throw new AppError(
         "An account with this email already exists.",
         409,

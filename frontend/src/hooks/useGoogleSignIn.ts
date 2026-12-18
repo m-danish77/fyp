@@ -63,6 +63,14 @@ export function useGoogleSignIn({
         if (mountedRef.current) {
           router.push(redirectTo);
         }
+      } catch (error) {
+        if (mountedRef.current) {
+          onErrorRef.current(
+            error instanceof Error
+              ? error.message
+              : "Google sign-in failed. Please try again."
+          );
+        }
       } finally {
         pendingRef.current = false;
         if (mountedRef.current) {

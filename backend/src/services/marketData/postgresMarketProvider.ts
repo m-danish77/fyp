@@ -1,5 +1,6 @@
 import { PriceTimeframe, Prisma, Stock } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
+import { getDayBucketUtc } from "../../utils/dateBuckets";
 import { AppError } from "../../utils/errors";
 import { buildSimulatedIndices } from "./indices";
 import {
@@ -148,13 +149,7 @@ export class PostgresSimulatedMarketDataProvider implements MarketDataProvider {
           ...(config.source === "intraday"
             ? {
                 recordedAt: {
-                  gte: new Date(
-                    Date.UTC(
-                      now.getUTCFullYear(),
-                      now.getUTCMonth(),
-                      now.getUTCDate()
-                    )
-                  ),
+                  gte: getDayBucketUtc(now),
                 },
               }
             : {}),

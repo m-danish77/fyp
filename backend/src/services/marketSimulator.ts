@@ -1,5 +1,10 @@
 import { OrderStatus, PriceTimeframe, Prisma, Stock } from "@prisma/client";
 import { env } from "../config/env";
+import { round2 } from "../utils/currency";
+import {
+  getDayBucketUtc,
+  getFifteenMinuteBucketUtc,
+} from "../utils/dateBuckets";
 import { buildSimulatedIndices } from "./marketData/indices";
 import { prisma } from "../lib/prisma";
 import { deleteCacheKeys } from "../lib/redis";
@@ -11,21 +16,6 @@ import { formatTradeDto, matchOpenLimitOrdersForStock } from "./tradingEngine";
 
 const MAX_TICK_MOVE_PCT = 0.0045; // +/- 0.45% per tick
 const CIRCUIT_BREAKER_PCT = 0.075; // +/- 7.5% from previousClose (PSX-inspired)
-
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-function getFifteenMinuteBucketUtc(date: Date): Date {
-  const ms = 15 * 60 * 1000;
-  return new Date(Math.floor(date.getTime() / ms) * ms);
-}
-
-function getDayBucketUtc(date: Date): Date {
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
-  );
-}
 
 function computeNextSimulatedPrice(
   stock: Stock,
@@ -297,11 +287,32 @@ export async function runMarketSimulationTick(): Promise<{
         .map((group) => group.stockId)
     );
 
+    const matchedStockIds = new Set<string>();
     for (const stockId of stocksWithOpenLimits) {
       const matchRes = await matchOpenLimitOrdersForStock(stockId);
       matchedOrdersCount += matchRes.matchedCount;
+      if (matchRes.matchedCount > 0) {
+        matchedStockIds.add(stockId);
+      }
       allMatchedTrades.push(...matchRes.trades);
       allRejectedOrderIds.push(...matchRes.rejectedOrderIds);
+    }
+
+    // Re-sync volumes for any stocks whose resting limit orders just filled so
+    // the Redis cache and WebSocket broadcast reflect the post-match volume.
+    if (matchedStockIds.size > 0) {
+      const refreshedStocks = await prisma.stock.findMany({
+        where: { id: { in: Array.from(matchedStockIds) } },
+      });
+      const refreshedById = new Map(
+        refreshedStocks.map((row) => [row.id, formatStockQuote(row)])
+      );
+      for (let i = 0; i < updatedQuotes.length; i++) {
+        const refreshed = refreshedById.get(updatedQuotes[i]!.id);
+        if (refreshed) {
+          updatedQuotes[i] = refreshed;
+        }
+      }
     }
 
     const indices = buildSimulatedIndices(updatedQuotes);

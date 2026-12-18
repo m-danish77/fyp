@@ -2,6 +2,11 @@ import { OrderSide, OrderStatus, Prisma, TransactionType } from "@prisma/client"
 import { prisma } from "../lib/prisma";
 import { INTERACTIVE_TRANSACTION_OPTIONS } from "../lib/transactionOptions";
 import { AppError } from "../utils/errors";
+import {
+  formatPkrValue,
+  parsePositiveCurrencyAmount,
+} from "../utils/currency";
+import { buildPagination, getPaginationBounds } from "../utils/pagination";
 
 const MAX_VIRTUAL_TRANSFER_PKR = 10_000_000;
 
@@ -64,32 +69,6 @@ export interface AccountMutationInput {
   lockedAccount?: LockedAccountRow;
 }
 
-/**
- * Validates and converts a numeric PKR amount into a fixed 2-decimal Prisma.Decimal.
- */
-export function parsePositiveCurrencyAmount(
-  amount: number,
-  maxAmount: number = MAX_VIRTUAL_TRANSFER_PKR
-): Prisma.Decimal {
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new AppError("Amount must be greater than zero.", 400);
-  }
-
-  const rounded = Math.round(amount * 100) / 100;
-  if (Math.abs(amount - rounded) > 1e-6) {
-    throw new AppError("Amount can have at most 2 decimal places.", 400);
-  }
-
-  if (rounded > maxAmount) {
-    throw new AppError(
-      `Single transfer cannot exceed Rs. ${maxAmount.toLocaleString("en-PK")}.`,
-      400
-    );
-  }
-
-  return new Prisma.Decimal(rounded.toFixed(2));
-}
-
 function formatTransaction(txRow: {
   id: string;
   type: TransactionType;
@@ -124,10 +103,13 @@ export async function applyAccountMutation(
   const isTransfer =
     input.type === TransactionType.DEPOSIT ||
     input.type === TransactionType.WITHDRAWAL;
-  const amountDecimal = parsePositiveCurrencyAmount(
-    input.amount,
-    isTransfer ? MAX_VIRTUAL_TRANSFER_PKR : 1_000_000_000
-  );
+  const amountDecimal = parsePositiveCurrencyAmount(input.amount, {
+    label: "Amount",
+    maxAmount: isTransfer ? MAX_VIRTUAL_TRANSFER_PKR : 1_000_000_000,
+    maxExceededMessage: isTransfer
+      ? `Single transfer cannot exceed Rs. ${MAX_VIRTUAL_TRANSFER_PKR.toLocaleString("en-PK")}.`
+      : undefined,
+  });
 
   const accountRow =
     input.lockedAccount ??
@@ -157,17 +139,12 @@ export async function applyAccountMutation(
       );
 
       if (withdrawable.lessThan(amountDecimal)) {
-        const formatNum = (val: Prisma.Decimal) =>
-          Number(val).toLocaleString("en-PK", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          });
         throw new AppError(
           reservedCash.greaterThan(0)
-            ? `Insufficient withdrawable virtual balance. Available: Rs. ${formatNum(
+            ? `Insufficient withdrawable virtual balance. Available: Rs. ${formatPkrValue(
                 withdrawable
-              )} (Rs. ${formatNum(reservedCash)} reserved in open BUY orders).`
-            : `Insufficient virtual balance. Available: Rs. ${formatNum(
+              )} (Rs. ${formatPkrValue(reservedCash)} reserved in open BUY orders).`
+            : `Insufficient virtual balance. Available: Rs. ${formatPkrValue(
                 balanceBefore
               )}.`,
           400
@@ -175,10 +152,9 @@ export async function applyAccountMutation(
       }
     } else if (balanceBefore.lessThan(amountDecimal)) {
       throw new AppError(
-        `Insufficient virtual balance. Available: Rs. ${Number(balanceBefore).toLocaleString("en-PK", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}.`,
+        `Insufficient virtual balance. Available: Rs. ${formatPkrValue(
+          balanceBefore
+        )}.`,
         400
       );
     }
@@ -354,18 +330,12 @@ export async function getWalletTransactions(
     prisma.transaction.findMany({
       where,
       orderBy: { createdAt: "desc" },
-      skip: (page - 1) * limit,
-      take: limit,
+      ...getPaginationBounds(page, limit),
     }),
   ]);
 
   return {
     transactions: rows.map(formatTransaction),
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-    },
+    pagination: buildPagination(page, limit, total),
   };
 }
